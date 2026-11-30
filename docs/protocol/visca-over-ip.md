@@ -50,8 +50,8 @@ Transport: **IPv4 / UDP / port 52381**, "Compatible with Sony VISCA over IP Prot
 | COLOR | COLOR TEMPERATURE | Down | `81 01 04 20 03 FF` |  |
 | COLOR | COLOR TEMPERATURE | Direct | `81 01 04 20 0p 0q  0r 0s FF` | pqrs: 2000K~10000K |
 | EXPOSURE | MODE |  | `81 01 04 39 0p FF` | p: 0=Full Auto, 3=Manual |
-| EXPOSURE | GAIN | Up | `81 01 04 0C 02 FF` |  |
-| EXPOSURE | GAIN | Down | `81 01 04 0C 03 FF` |  |
+| EXPOSURE | GAIN | Up | `81 01 04 0C 02 FF` | Measured on Tail 2 (Manual exposure, 2026-11-30): one step = ISO 25, so four steps per reported ISO 100 |
+| EXPOSURE | GAIN | Down | `81 01 04 0C 03 FF` | Same: ISO 25 a step. There is no Gain Direct: the Sony-style `81 01 04 4C 00 00 0p 0q FF` is acknowledged and ignored |
 | EXPOSURE | SHUTTER | Up | `81 01 04 0A 02 FF` | Fast |
 | EXPOSURE | SHUTTER | Down | `81 01 04 0A 03 FF` | Slow |
 | EXPOSURE | BACKLIGHT | On/Off | `81 01 04 33 0p FF` | p: 2=On, 3=Off |
@@ -86,7 +86,7 @@ Transport: **IPv4 / UDP / port 52381**, "Compatible with Sony VISCA over IP Prot
 | FOCUS | FOCUS POSITION | `81 09 04 48 FF` | `y0 50 0p 0p 0p 0p FF` | pppp: 0000 - 0064 |
 | EXPOSURE | MODE | `81 09 04 39 FF` | `y0 50 0p FF` | p: 0=Full Auto, 3=Manual |
 | EXPOSURE | SHUTTER | `81 09 04 4A FF` | `y0 50 00 00 0p 0p FF` | pp: 09: 1/8000 0A: 1/6400 0B: 1/5000 0C: 1/4000 0D: 1/3200 0E: 1/2500 0F: 1/2000 10: 1/1600 11: 1/1250 12: 1/1000 13: 1/800 14: 1/640 15: 1/500 16: 1/400 17: 1/320 18: 1/240 19: 1/200 1A: 1/160 1B: 1/120 1C: 1/100 1D: 1/80 1E: 1/60 1F: 1/50 20: 1/40 21: 1/30 22: 1/25 |
-| EXPOSURE | GAIN | `81 09 04 4C FF` | `y0 50 00 00 0p 0p FF` | pp: ISO / 100 |
+| EXPOSURE | GAIN | `81 09 04 4C FF` | `y0 50 00 00 0p 0p FF` | pp: ISO / 100, rounded down (the camera holds ISO in steps of 25, e.g. 1675 reads 16) |
 | EXPOSURE | BACKLIGHT | `81 09 04 33 FF` | `y0 50 0p FF` | p: 2=On, 3=Off |
 | EXPOSURE | EXP COMP POSITION | `81 09 04 4E FF` | `y0 50 00 00 0p 0q FF` | pq: ExpComp Position |
 | EXPOSURE | FLICKER | `81 09 04 55 FF` | `y0 50 0p FF` | p: (0: OFF, 1: 50Hz, 2: 60Hz) |

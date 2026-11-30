@@ -69,8 +69,14 @@ const STEPPERS: Record<StepKey, { up: () => Buffer; down: () => Buffer; upRaises
   shutter: { up: cmd.shutterUp, down: cmd.shutterDown, upRaises: false },
   gain: { up: cmd.gainUp, down: cmd.gainDown, upRaises: true },
 };
-const MAX_STEPS = 80;
-/** A step the camera did not show yet gets one more look after this long. */
+/** ISO 6400 down to 100 is 252 steps on a Tail 2. */
+const MAX_STEPS = 320;
+/**
+ * Steps in a row that may leave the reported value unchanged before the run counts as the end of the range. A Tail 2
+ * moves ISO by 25 a step but reports ISO / 100 rounded down, so most ISO steps show nothing (measured 2026-11-30).
+ */
+const UNSEEN_STEPS = 8;
+/** After that many unseen steps, one more look after this long, in case the camera was slow to show the last one. */
 const SETTLE_MS = 150;
 
 /** One read pass. Once the camera stops answering, the rest of the pass is not asked. */
@@ -281,7 +287,11 @@ export class Tail2 {
     return v;
   }
 
-  /** Step shutter or gain one notch at a time until the camera reports `target`, or the nearest value it has. */
+  /**
+   * Step shutter or gain one notch at a time until the camera reports `target`, or the nearest value it has. A step
+   * may not change what the camera reports (Tail 2 ISO steps are a quarter of the reported unit), so only several
+   * unseen steps in a row mean the end of the range.
+   */
   private stepTo(key: StepKey, target: number): Promise<number> {
     this.targets.set(key, target);
     let run = this.stepping.get(key);
@@ -300,6 +310,7 @@ export class Tail2 {
     const st = STEPPERS[key];
     let v = await this.readStep(key);
     let flipped = false;
+    let unseen = 0;
     for (let i = 0; i < MAX_STEPS; i++) {
       const target = this.targets.get(key) ?? v;
       if (v === target) break;
@@ -307,10 +318,12 @@ export class Tail2 {
       await this.client.command((raise === st.upRaises) !== flipped ? st.up() : st.down());
       let next = await this.readStep(key);
       if (next === v) {
+        if (++unseen < UNSEEN_STEPS) continue; // a step finer than what the camera reports
         await sleep(SETTLE_MS);
         next = await this.readStep(key);
+        if (next === v) break; // the end of the camera's range (or exposure is not on Manual)
       }
-      if (next === v) break; // the end of the camera's range (or exposure is not on Manual)
+      unseen = 0;
       const rose = next > v;
       v = next;
       if (rose !== raise) {

@@ -38,7 +38,8 @@ const state = {
   focusPos: 50,
   exposureAuto: true,
   shutter: 0x1e,
-  gain: 4,
+  // ISO in steps of 25, like a real Tail 2: one Gain Up/Down moves 25, the inquiry reports ISO / 100 rounded down.
+  gainQ: 16,
   backlight: false,
   expComp: 9,
   flicker: 0,
@@ -110,7 +111,7 @@ socket.on('message', (msg, rinfo) => {
         case 0x48: return ok(...nib(state.focusPos));
         case 0x39: return ok(state.exposureAuto ? 0 : 3);
         case 0x4a: return ok(...nib2(state.shutter));
-        case 0x4c: return ok(...nib2(state.gain));
+        case 0x4c: return ok(...nib2(Math.floor(state.gainQ / 4)));
         case 0x33: return ok(state.backlight ? 2 : 3);
         case 0x4e: return ok(...nib2(state.expComp));
         case 0x55: return ok(state.flicker);
@@ -190,7 +191,7 @@ socket.on('message', (msg, rinfo) => {
       case 0x48: state.focusPos = clamp(fromNib(p, 4), 0, 100); state.focusAuto = false; log(`focus pos ${state.focusPos}`); return complete();
       case 0x39: state.exposureAuto = v === 0x00; log(`exposure ${state.exposureAuto ? 'auto' : 'manual'}`); return complete();
       case 0x0a: state.shutter = clamp(state.shutter + (v === 0x02 ? -1 : 1), 0x09, 0x22); log(`shutter idx ${state.shutter}`); return complete();
-      case 0x0c: state.gain = clamp(state.gain + (v === 0x02 ? 1 : -1), 1, 64); log(`gain ${state.gain}`); return complete();
+      case 0x0c: state.gainQ = clamp(state.gainQ + (v === 0x02 ? 1 : -1), 4, 256); log(`ISO ${state.gainQ * 25}`); return complete();
       case 0x33: state.backlight = v === 0x02; return complete();
       case 0x0e: if (v === 0x00) state.expComp = 9; else state.expComp = clamp(state.expComp + (v === 0x02 ? 1 : -1), 0, 18); return complete();
       case 0x4e: state.expComp = clamp(fromNib2(p, 4), 0, 18); log(`exp comp idx ${state.expComp}`); return complete();
