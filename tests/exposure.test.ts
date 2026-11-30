@@ -11,9 +11,22 @@ class ExposureCam {
   socket = dgram.createSocket('udp4');
   port = 0;
   shutter = 0x1e;
-  gain = 1;
+  /** Gain in steps of 1/gainSub (see gainSub); the camera reports it rounded down, as ISO / 100. */
+  private gainRaw = 1;
+  /**
+   * Steps per reported ISO notch. A real Tail 2 moves ISO by 25 a step and reports ISO / 100 rounded down,
+   * so four steps make one notch (measured 2026-11-30). 1 = every step shows.
+   */
+  gainSub = 1;
   /** When set, gain moves along these values instead of ±1. */
   gainSteps: number[] | null = null;
+
+  get gain(): number {
+    return Math.floor(this.gainRaw / this.gainSub);
+  }
+  set gain(v: number) {
+    this.gainRaw = v * this.gainSub;
+  }
   /** OBSBOT: shutter Up is faster (a lower index). False makes a camera that counts the other way. */
   upFaster = true;
   /** Inquiries ("04:4a") this camera never answers. */
@@ -53,7 +66,7 @@ class ExposureCam {
         if (this.gainSteps) {
           const i = this.gainSteps.indexOf(this.gain);
           this.gain = this.gainSteps[Math.min(this.gainSteps.length - 1, Math.max(0, i + (up ? 1 : -1)))];
-        } else this.gain = Math.min(64, Math.max(1, this.gain + (up ? 1 : -1)));
+        } else this.gainRaw = Math.min(64 * this.gainSub, Math.max(this.gainSub, this.gainRaw + (up ? 1 : -1)));
       }
       reply(PT_REPLY, [0x90, 0x41, 0xff]);
       setTimeout(() => {
@@ -155,6 +168,36 @@ describe('Tail2 shutter / ISO against a fake camera', () => {
   it('ISO one stop up goes to the next stop', async () => {
     cam.gain = 5;
     expect(await t.set({ key: 'gainStep', value: 1 })).toEqual({ gain: 8 });
+  });
+
+  describe('a camera whose ISO steps are finer than the ISO it reports (real Tail 2: 25 a step, shown in 100s)', () => {
+    beforeEach(() => {
+      cam.gainSub = 4;
+    });
+
+    it('steps ISO up to a chosen value', async () => {
+      cam.gain = 6;
+      expect(await t.set({ key: 'gain', value: 16 })).toEqual({ gain: 16 });
+      expect(cam.gain).toBe(16);
+    });
+
+    it('steps ISO down across most of the range', async () => {
+      cam.gain = 59;
+      expect(await t.set({ key: 'gain', value: 16 })).toEqual({ gain: 16 });
+      expect(cam.gain).toBe(16);
+    });
+
+    it('ISO one stop up and down go a whole stop', async () => {
+      cam.gain = 8;
+      expect(await t.set({ key: 'gainStep', value: 1 })).toEqual({ gain: 16 });
+      expect(await t.set({ key: 'gainStep', value: -1 })).toEqual({ gain: 8 });
+    });
+
+    it('still stops at the end of the range', async () => {
+      cam.gain = 63;
+      expect(await t.set({ key: 'gain', value: 80 })).toEqual({ gain: 64 });
+      expect(await t.set({ key: 'gain', value: 0 })).toEqual({ gain: 1 });
+    });
   });
 
   it('sends settings changes one at a time', async () => {

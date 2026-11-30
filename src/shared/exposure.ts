@@ -1,7 +1,8 @@
 /**
  * Shutter and ISO as the camera panel and the mappable actions offer them. OBSBOT's VISCA table has
  * no direct shutter or gain command, only one notch up or down, so the main process steps the camera
- * to a chosen value and reads it back (Tail2.set). Gain is kept as the camera reports it: ISO / 100.
+ * to a chosen value and reads it back (Tail2.set). Gain is kept as the camera reports it: ISO / 100,
+ * rounded down; one gain step on a Tail 2 is only ISO 25, so most steps do not change that number.
  */
 
 /** Shutter index -> label, from the OBSBOT inquiry table (0x09 fastest … 0x22 slowest). */
