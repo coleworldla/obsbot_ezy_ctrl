@@ -2,6 +2,11 @@
 
 All notable changes to EZY CTRL. Each version here has a matching GitHub Release with the Windows installer attached.
 
+## [0.8.18] - 2026-11-30
+
+### Fixed
+- **ISO would not change on a real Tail 2.** Picking an ISO, pressing − / +, or sending ISO from MIDI / OSC moved the camera by ISO 25 at most and then stopped, so the picture barely changed and the panel jumped back. A Tail 2 moves ISO by only 25 per step but reports it in hundreds (rounded down), so three steps out of four show no change, and the app read "no change" as the end of the range. It now keeps stepping until the camera reports the ISO you asked for; only eight steps in a row with no change count as the end of the range. Going from ISO 6400 to 100 takes about 250 steps, a few seconds at most on a wired network. Measured on two Tail 2s: four steps per ISO 100 across the range, no delay before the camera reports a step, and the Sony-style direct ISO command is acknowledged but ignored. Shutter was not affected (one step per shutter speed).
+
 ## [0.8.17] - 2026-11-24
 
 ### Changed
