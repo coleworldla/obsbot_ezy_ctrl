@@ -2,6 +2,21 @@
 
 All notable changes to EZY CTRL. Each version here has a matching GitHub Release with the Windows installer attached.
 
+## [0.8.19] - 2026-11-30
+
+### Changed
+- **The camera settings panel follows changes made elsewhere.** The panel used to read the camera only when it opened and after your own changes. So a shutter, ISO, white balance or picture change made from another controller (SHOTZ, say) or from the camera's own app never showed. Now, while it is open, the panel reads the camera again every 2.5 s. It never overrides your own changes:
+  - it waits until you have left the panel alone for 2 s;
+  - it does not read while one of your changes is still going to the camera (a long ISO change included) or while you hold a slider;
+  - it throws away a reading that crossed one of your changes.
+
+### Fixed
+- **Shutter / ISO stepping copes with a camera that is slow to show a step.** After eight steps in a row with no visible change, the app used to look once more after 0.15 s and then decide the camera was at the end of its range. It now keeps checking every 50 ms for up to 2 s.
+  - A real Tail 2 shows each step at once, so changes are as fast as before; only reaching the end of the range takes up to 2 s longer.
+  - The EZY CTRL and SHOTZ logs from 2026-11-30, with both apps driving the same cameras, fit ISO 25 a step, shown at once, with no steps lost. So the app does not wait between steps.
+  - Picking another value while a change waits at the end of the range now goes there; before, the new pick was lost.
+- For development, `npm run fake-camera -- --gain-delay=800 --iso-step=100` imitates a camera that applies ISO steps late and drops the ones that arrive meanwhile.
+
 ## [0.8.18] - 2026-11-30
 
 ### Fixed
