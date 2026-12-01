@@ -8,12 +8,23 @@
  *
  *   npm run fake-camera            # port 52381
  *   npm run fake-camera -- 52382   # another port for a second fake camera (the preview port is shared, first one wins)
+ *
+ * Options for trying a camera that is slower than a real Tail 2 (a real one applies a Gain Up/Down at once and
+ * moves ISO 25 a step; measured 2026-11-30):
+ *   --gain-delay=800   a Gain Up/Down takes effect 800 ms after it arrives; ones arriving meanwhile are
+ *                      acknowledged and completed but dropped
+ *   --iso-step=100     ISO per Gain Up/Down (default 25). The app tells a step it cannot see from the end of the
+ *                      range only after several in a row, so with a delay use --iso-step=100.
  */
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import http from 'node:http';
 
-const port = Number(process.argv[2] ?? 52381);
+const args = process.argv.slice(2);
+const option = (name, fallback) => Number(args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback);
+const port = Number(args.find((a) => /^\d+$/.test(a)) ?? 52381);
+const GAIN_DELAY_MS = option('gain-delay', 0);
+const ISO_STEP = option('iso-step', 25);
 const STEP_DEG = 0.075;
 const PAN_MAX = 2132; // steps, 159.9 deg
 const TILT_MIN = Math.round(-65 / STEP_DEG);
@@ -80,6 +91,8 @@ const degPerSec = (speed) => 2 + speed * 4; // speed 1..24 -> 6..98 deg/s
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 const socket = dgram.createSocket('udp4');
+/** --gain-delay: a Gain Up/Down is still on its way. */
+let gainPending = false;
 
 socket.on('message', (msg, rinfo) => {
   if (msg.length < 9) return;
@@ -191,7 +204,22 @@ socket.on('message', (msg, rinfo) => {
       case 0x48: state.focusPos = clamp(fromNib(p, 4), 0, 100); state.focusAuto = false; log(`focus pos ${state.focusPos}`); return complete();
       case 0x39: state.exposureAuto = v === 0x00; log(`exposure ${state.exposureAuto ? 'auto' : 'manual'}`); return complete();
       case 0x0a: state.shutter = clamp(state.shutter + (v === 0x02 ? -1 : 1), 0x09, 0x22); log(`shutter idx ${state.shutter}`); return complete();
-      case 0x0c: state.gainQ = clamp(state.gainQ + (v === 0x02 ? 1 : -1), 4, 256); log(`ISO ${state.gainQ * 25}`); return complete();
+      case 0x0c: {
+        const step = () => {
+          state.gainQ = clamp(state.gainQ + ((v === 0x02 ? 1 : -1) * ISO_STEP) / 25, 4, 256);
+          log(`ISO ${state.gainQ * 25}`);
+        };
+        if (!GAIN_DELAY_MS) step();
+        else if (gainPending) log('ISO step dropped: the last one is not applied yet');
+        else {
+          gainPending = true;
+          setTimeout(() => {
+            gainPending = false;
+            step();
+          }, GAIN_DELAY_MS);
+        }
+        return complete();
+      }
       case 0x33: state.backlight = v === 0x02; return complete();
       case 0x0e: if (v === 0x00) state.expComp = 9; else state.expComp = clamp(state.expComp + (v === 0x02 ? 1 : -1), 0, 18); return complete();
       case 0x4e: state.expComp = clamp(fromNib2(p, 4), 0, 18); log(`exp comp idx ${state.expComp}`); return complete();
@@ -251,7 +279,10 @@ setInterval(() => {
   state.zoom = clamp(state.zoom + state.vZoom * dt, 1000, 12000);
 }, 20);
 
-socket.bind(port, '127.0.0.1', () => log(`fake Tail 2 listening on udp://127.0.0.1:${port} (VISCA over IP)`));
+socket.bind(port, '127.0.0.1', () => {
+  log(`fake Tail 2 listening on udp://127.0.0.1:${port} (VISCA over IP)`);
+  log(`ISO ${ISO_STEP} a step${GAIN_DELAY_MS ? `, applied after ${GAIN_DELAY_MS} ms, steps meanwhile dropped` : ''}`);
+});
 
 // ---- web preview stream (ws://127.0.0.1:9001): 79-byte header + entries, see docs/protocol/web-preview.md ----
 const PREVIEW_PORT = 9001;

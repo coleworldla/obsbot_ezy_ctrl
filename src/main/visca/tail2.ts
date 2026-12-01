@@ -69,15 +69,28 @@ const STEPPERS: Record<StepKey, { up: () => Buffer; down: () => Buffer; upRaises
   shutter: { up: cmd.shutterUp, down: cmd.shutterDown, upRaises: false },
   gain: { up: cmd.gainUp, down: cmd.gainDown, upRaises: true },
 };
-/** ISO 6400 down to 100 is 252 steps on a Tail 2. */
-const MAX_STEPS = 320;
+/**
+ * Safety limit on steps in one run. ISO 6400 down to 100 is 252 steps on a Tail 2; a camera slow to apply a step
+ * (see SETTLE_MS) spends up to UNSEEN_STEPS steps per value it shows.
+ */
+const MAX_STEPS = 640;
 /**
  * Steps in a row that may leave the reported value unchanged before the run counts as the end of the range. A Tail 2
  * moves ISO by 25 a step but reports ISO / 100 rounded down, so most ISO steps show nothing (measured 2026-11-30).
  */
 const UNSEEN_STEPS = 8;
-/** After that many unseen steps, one more look after this long, in case the camera was slow to show the last one. */
-const SETTLE_MS = 150;
+/**
+ * After that many unseen steps, how long to keep reading (every SETTLE_POLL_MS) for a late one before calling it the
+ * end of the range. A Tail 2 shows a step at once; this covers a camera slow to apply one. Tests shorten it
+ * (`Tail2Options.settleMs`).
+ */
+export const SETTLE_MS = 2000;
+const SETTLE_POLL_MS = 50;
+
+export interface Tail2Options extends ViscaClientOptions {
+  /** See SETTLE_MS. */
+  settleMs?: number;
+}
 
 /** One read pass. Once the camera stops answering, the rest of the pass is not asked. */
 interface Pass {
@@ -107,9 +120,11 @@ export class Tail2 {
   private readonly stepping = new Map<StepKey, Promise<number>>();
   /** Called once per inquiry name the first time it fails (for the log). */
   onUnsupported?: (name: string, error: string) => void;
+  private readonly settleMs: number;
 
-  constructor(host: string, port = 52381, opts?: ViscaClientOptions) {
+  constructor(host: string, port = 52381, opts?: Tail2Options) {
     this.client = new ViscaClient(host, port, opts);
+    this.settleMs = opts?.settleMs ?? SETTLE_MS;
   }
 
   /** Run one inquiry; on failure remember it and fall back to the last known value, then the default. */
@@ -290,7 +305,8 @@ export class Tail2 {
   /**
    * Step shutter or gain one notch at a time until the camera reports `target`, or the nearest value it has. A step
    * may not change what the camera reports (Tail 2 ISO steps are a quarter of the reported unit), so only several
-   * unseen steps in a row mean the end of the range.
+   * unseen steps in a row, and then no change for SETTLE_MS, mean the end of the range. Steps go out back to back
+   * while the camera keeps up; the wait comes only after the unseen ones.
    */
   private stepTo(key: StepKey, target: number): Promise<number> {
     this.targets.set(key, target);
@@ -319,9 +335,14 @@ export class Tail2 {
       let next = await this.readStep(key);
       if (next === v) {
         if (++unseen < UNSEEN_STEPS) continue; // a step finer than what the camera reports
-        await sleep(SETTLE_MS);
-        next = await this.readStep(key);
-        if (next === v) break; // the end of the camera's range (or exposure is not on Manual)
+        next = await this.settle(key, v, target);
+        if (next === v) {
+          if (this.targets.get(key) !== target) {
+            unseen = 0; // a newer target came in while waiting: go there
+            continue;
+          }
+          break; // the end of the camera's range (or exposure is not on Manual)
+        }
       }
       unseen = 0;
       const rose = next > v;
@@ -333,6 +354,17 @@ export class Tail2 {
       }
       // Stepped past the target: this is the nearest value the camera has on that side.
       if (this.targets.get(key) === target && (raise ? v > target : v < target)) break;
+    }
+    return v;
+  }
+
+  /** Read `key` every SETTLE_POLL_MS until it is no longer `from`, the target changes, or SETTLE_MS is up. */
+  private async settle(key: StepKey, from: number, target: number): Promise<number> {
+    const end = Date.now() + this.settleMs;
+    let v = from;
+    while (v === from && this.targets.get(key) === target && Date.now() < end) {
+      await sleep(Math.min(SETTLE_POLL_MS, end - Date.now()));
+      v = await this.readStep(key);
     }
     return v;
   }
