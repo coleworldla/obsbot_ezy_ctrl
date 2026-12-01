@@ -96,7 +96,7 @@ On the camera: put the Tail 2 on the same LAN, find its IP (OBSBOT Center → De
 
 Other sources: **Add camera → Video only**, then pick an NDI source by name (type the device's IP first if it does not show up; the app then asks it directly) or enter an RTSP / SRT address. Video-only sources take a rack slot and an OSC number like any camera but ignore PTZ, preset and settings actions.
 
-No camera at all? `npm run fake-camera` starts a fake Tail 2 that answers VISCA on `127.0.0.1:52381`; add a Demo camera with that IP and you get picture, position read-back and presets. It also serves a preview stream with a wandering AI target on `ws://127.0.0.1:9001`: press **T** (tracking) and switch on **Tracking box** to see it.
+No camera at all? `npm run fake-camera` starts a fake Tail 2 that answers VISCA on `127.0.0.1:52381`; add a Demo camera with that IP and you get picture, position read-back and presets. It also serves a preview stream with a wandering AI target on `ws://127.0.0.1:9001`: press **T** (tracking) and switch on **Tracking box** to see it. `npm run fake-camera -- --gain-delay=800 --iso-step=100` makes a camera that is slow to apply an ISO step (a real Tail 2 applies one at once, ISO 25 a step).
 
 Dev / test switches: `EZY_USER_DATA=<dir>` uses a separate config folder; `EZY_NDI_RUNTIME=<path to Processing.NDI.Lib.x64.dll / libndi.dylib>` overrides NDI runtime detection; `EZY_CAPTURE=<file.png>` screenshots the window after `EZY_CAPTURE_DELAY` ms and quits; `EZY_AUTOTEST=presets,log` runs a scripted interaction for those screenshots; `EZY_WINDOW_SIZE=<W>x<H>` opens the window at that size, and the `layout-check` step logs anything that sticks out of the window or is cut off (`fold` folds both side columns first).
 

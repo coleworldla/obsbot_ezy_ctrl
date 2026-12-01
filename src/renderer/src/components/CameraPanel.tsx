@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isoChoices, isoLabel, SHUTTER_INDICES, shutterLabel, stepIso, stepShutter } from '../../../shared/exposure';
+import { PANEL_REFRESH_MS, PanelActivity } from '../../../shared/panel-refresh';
 import type { CameraConfig, CameraFullState, CameraImageState, CameraLiveState, CameraSet, CameraStatus } from '../../../shared/types';
 import { READBACK_EVENT, type Readback } from '../control/executor';
 
@@ -88,6 +89,9 @@ export function CameraPanel({ camera, status, onClose }: Props) {
   /** Bumped on every local change of a setting, so a reply to an older change does not overwrite a newer one. */
   const edits = useRef<Partial<Record<string, number>>>({});
   const reading = useRef(false);
+  /** Changes made here, changes on their way, a pointer held: a background re-read waits for all of them. */
+  const [activity] = useState(() => new PanelActivity());
+  const refreshing = useRef(false);
 
   const load = useCallback(
     async (recheck = false) => {
@@ -115,15 +119,52 @@ export function CameraPanel({ camera, status, onClose }: Props) {
     void load();
   }, [load]);
 
+  // While the panel is open, read the camera again every few seconds, so changes made from elsewhere (SHOTZ, the
+  // camera itself) show. Only while the panel is left alone; a reading that overlaps a change made here is dropped.
+  useEffect(() => {
+    if (!online || !loaded) return;
+    const timer = window.setInterval(async () => {
+      if (reading.current || refreshing.current || !activity.quiet(Date.now())) return;
+      refreshing.current = true;
+      const mark = activity.mark();
+      try {
+        const st = await window.ezy.camera.fullState(id);
+        if (activity.current(mark) && !reading.current) setFull(st);
+      } catch {
+        // Try again next time; the stage already shows a camera that went offline.
+      } finally {
+        refreshing.current = false;
+      }
+    }, PANEL_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [id, online, loaded, activity]);
+
+  // A pointer pressed in the panel (a slider dragged or held) holds re-reads until it is let go, wherever that is.
+  useEffect(() => {
+    const release = () => {
+      activity.held = false;
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('blur', release);
+    };
+  }, [activity]);
+
   // Shutter / ISO moved from a MIDI or OSC mapping: show where the camera ended up.
   useEffect(() => {
     const on = (e: Event) => {
       const { id: from, back } = (e as CustomEvent<Readback>).detail;
-      if (from === id && Object.keys(back).length) setFull((f) => ({ ...f, ...back }));
+      if (from !== id || !Object.keys(back).length) return;
+      activity.touch(Date.now()); // newer than a re-read that may be on its way (that one is dropped)
+      setFull((f) => ({ ...f, ...back }));
     };
     window.addEventListener(READBACK_EVENT, on);
     return () => window.removeEventListener(READBACK_EVENT, on);
-  }, [id]);
+  }, [id, activity]);
 
   // Drop an optimistic value as soon as the camera reports the same thing.
   useEffect(() => {
@@ -158,6 +199,7 @@ export function CameraPanel({ camera, status, onClose }: Props) {
   /** Show values at once; they count as the newest change of those settings. */
   const show = (patch: Partial<CameraFullState>) => {
     for (const k of Object.keys(patch)) edits.current[k] = (edits.current[k] ?? 0) + 1;
+    activity.touch(Date.now());
     setFull((f) => ({ ...f, ...patch }));
   };
 
@@ -170,6 +212,7 @@ export function CameraPanel({ camera, status, onClose }: Props) {
   /** Send a change and take what the camera reports back for the settings it affects; false when it was refused. */
   const send = async (s: CameraSet, busyKey?: 'shutter' | 'gain'): Promise<boolean> => {
     const before = { ...edits.current };
+    const answered = activity.send(Date.now());
     if (busyKey) setBusy((b) => ({ ...b, [busyKey]: (b[busyKey] ?? 0) + 1 }));
     try {
       take(await window.ezy.camera.set(id, s, 'camera settings'), before);
@@ -181,6 +224,7 @@ export function CameraPanel({ camera, status, onClose }: Props) {
       if (busyKey) void window.ezy.camera.fullState(id).then((st) => take({ [busyKey]: st[busyKey] }, before), () => undefined);
       return false;
     } finally {
+      answered(Date.now());
       if (busyKey) setBusy((b) => ({ ...b, [busyKey]: Math.max(0, (b[busyKey] ?? 0) - 1) }));
     }
   };
@@ -255,7 +299,12 @@ export function CameraPanel({ camera, status, onClose }: Props) {
               : 'live';
 
   return (
-    <div className="campanel">
+    <div
+      className="campanel"
+      onPointerDown={() => {
+        activity.held = true;
+      }}
+    >
       <div className="cphead">
         <span style={{ fontWeight: 700 }}>Camera settings · {camera.name}</span>
         <span className={`mono ${err ? 'warn-text' : 'muted'}`} title={full.unsupported.length ? 'For these the panel shows the last value you set, or a default' : undefined}>
