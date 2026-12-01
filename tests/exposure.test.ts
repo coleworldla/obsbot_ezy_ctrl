@@ -20,6 +20,13 @@ class ExposureCam {
   gainSub = 1;
   /** When set, gain moves along these values instead of ±1. */
   gainSteps: number[] | null = null;
+  /**
+   * A camera slow to apply a gain step: each one takes effect this long after it arrives, and gain steps arriving
+   * meanwhile are acknowledged and completed but dropped. 0 = at once, like a real Tail 2 (measured 2026-11-30).
+   */
+  gainDelayMs = 0;
+  private gainPending = false;
+  droppedGainSteps = 0;
 
   get gain(): number {
     return Math.floor(this.gainRaw / this.gainSub);
@@ -63,10 +70,21 @@ class ExposureCam {
       const up = p[4] === 0x02;
       if (name === '04:0a') this.shutter = Math.min(0x22, Math.max(0x09, this.shutter + (up === this.upFaster ? -1 : 1)));
       if (name === '04:0c') {
-        if (this.gainSteps) {
-          const i = this.gainSteps.indexOf(this.gain);
-          this.gain = this.gainSteps[Math.min(this.gainSteps.length - 1, Math.max(0, i + (up ? 1 : -1)))];
-        } else this.gainRaw = Math.min(64 * this.gainSub, Math.max(this.gainSub, this.gainRaw + (up ? 1 : -1)));
+        const step = () => {
+          if (this.gainSteps) {
+            const i = this.gainSteps.indexOf(this.gain);
+            this.gain = this.gainSteps[Math.min(this.gainSteps.length - 1, Math.max(0, i + (up ? 1 : -1)))];
+          } else this.gainRaw = Math.min(64 * this.gainSub, Math.max(this.gainSub, this.gainRaw + (up ? 1 : -1)));
+        };
+        if (!this.gainDelayMs) step();
+        else if (this.gainPending) this.droppedGainSteps += 1;
+        else {
+          this.gainPending = true;
+          setTimeout(() => {
+            this.gainPending = false;
+            step();
+          }, this.gainDelayMs);
+        }
       }
       reply(PT_REPLY, [0x90, 0x41, 0xff]);
       setTimeout(() => {
@@ -84,6 +102,8 @@ class ExposureCam {
 }
 
 const TIMEOUT = 150;
+/** How long a walk keeps looking for a step it has not seen yet before calling it the end of the range (2 s in the app). */
+const SETTLE = 500;
 
 async function until(check: () => boolean, ms = 2000): Promise<void> {
   const end = Date.now() + ms;
@@ -121,7 +141,7 @@ describe('Tail2 shutter / ISO against a fake camera', () => {
   beforeEach(async () => {
     cam = new ExposureCam();
     await cam.start();
-    t = new Tail2('127.0.0.1', cam.port, { timeoutMs: TIMEOUT });
+    t = new Tail2('127.0.0.1', cam.port, { timeoutMs: TIMEOUT, settleMs: SETTLE });
     await t.open();
   });
 
@@ -198,6 +218,42 @@ describe('Tail2 shutter / ISO against a fake camera', () => {
       expect(await t.set({ key: 'gain', value: 80 })).toEqual({ gain: 64 });
       expect(await t.set({ key: 'gain', value: 0 })).toEqual({ gain: 1 });
     });
+
+    it('does not wait between steps the camera applies at once', async () => {
+      cam.gain = 20;
+      const t0 = Date.now();
+      expect(await t.set({ key: 'gain', value: 16 })).toEqual({ gain: 16 });
+      // Sixteen steps, twelve of them unseen: well under one settle wait.
+      expect(Date.now() - t0).toBeLessThan(SETTLE);
+    });
+  });
+
+  describe('a camera slow to apply an ISO step (applied later, steps meanwhile dropped)', () => {
+    beforeEach(() => {
+      cam.gainDelayMs = 250;
+    });
+
+    it('keeps looking for the step instead of calling it the end of the range', async () => {
+      cam.gain = 61;
+      expect(await t.set({ key: 'gain', value: 56 })).toEqual({ gain: 56 });
+      expect(cam.gain).toBe(56);
+    });
+
+    it('still stops at the end of the range', async () => {
+      cam.gain = 63;
+      expect(await t.set({ key: 'gain', value: 80 })).toEqual({ gain: 64 });
+    });
+  });
+
+  it('a newer target while it waits at the end of the range still runs', async () => {
+    cam.gain = 63;
+    const first = t.set({ key: 'gain', value: 80 });
+    // 64 is one step away; then eight more steps show nothing and the walk waits for a late one.
+    await until(() => cam.commands.filter((c) => c === '04:0c').length >= 9);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(await t.set({ key: 'gain', value: 60 })).toEqual({ gain: 60 });
+    expect(await first).toEqual({ gain: 60 });
+    expect(cam.gain).toBe(60);
   });
 
   it('sends settings changes one at a time', async () => {
