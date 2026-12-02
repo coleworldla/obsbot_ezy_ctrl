@@ -2,7 +2,10 @@
 
 All notable changes to EZY CTRL. Each version here has a matching GitHub Release with the Windows installer attached.
 
-## [0.8.19] - 2026-11-30
+## [0.8.19] - 2026-12-02
+
+### Added
+- **The log says why a camera has no picture.** The picture area already showed the reason (for example "no NDI source found for <ip address> yet (is the device sending NDI?)", or which NDI sources are on the network when none matches), but the log never recorded it, so a camera that showed no picture during a show could not be explained afterwards. Each reason now goes in the log once, as `[ndi] <camera>: no picture: <reason>`, and counts as a warning on the Log button. A camera that keeps reconnecting, or an NDI source list that keeps changing, does not repeat it; the same reason is logged again only after a picture has arrived in between (at most 20 different reasons per outage).
 
 ### Changed
 - **The camera settings panel follows changes made elsewhere.** The panel used to read the camera only when it opened and after your own changes. So a shutter, ISO, white balance or picture change made from another controller (SHOTZ, say) or from the camera's own app never showed. Now, while it is open, the panel reads the camera again every 2.5 s. It never overrides your own changes:

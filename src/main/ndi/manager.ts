@@ -8,6 +8,7 @@ import type { CameraConfig, NdiFrame, NdiSource, NdiStateMessage, NdiStatus } fr
 import { errMsg, logger } from '../log';
 import { BANDWIDTH_HIGHEST, BANDWIDTH_LOWEST, COLOR_RGBX_RGBA, NDI_FRAME_ERROR, NDI_FRAME_VIDEO, NdiLib, type RawSource } from './lib';
 import { findNdiRuntime, ndiNotFoundMessage, ndiRuntimeDownloadUrl } from './runtime';
+import { NoPictureLog } from './nopicture';
 import { pickAutoSource } from './pick';
 
 const CAPTURE_TIMEOUT_MS = 500;
@@ -28,6 +29,8 @@ interface Receiver {
   /** Names of the NDI sources seen during the last discovery pass (for the status line). */
   seen: string[];
   state: NdiStateMessage;
+  /** Puts the reason for a missing picture in the log, once per reason. */
+  noPicture: NoPictureLog;
   lastFrameAt: number;
   frames: number;
 }
@@ -135,7 +138,7 @@ export class NdiManager {
       r = undefined;
     }
     if (!r) {
-      r = { cfg, subscribers: new Set(), stop: false, done: Promise.resolve(), inst: null, source: null, seen: [], state: { id: cfg.id, state: 'idle' }, lastFrameAt: 0, frames: 0 };
+      r = { cfg, subscribers: new Set(), stop: false, done: Promise.resolve(), inst: null, source: null, seen: [], state: { id: cfg.id, state: 'idle' }, noPicture: new NoPictureLog(), lastFrameAt: 0, frames: 0 };
       this.receivers.set(cfg.id, r);
       r.done = this.run(r);
     }
@@ -190,6 +193,8 @@ export class NdiManager {
 
   private setState(r: Receiver, state: NdiStateMessage['state'], message?: string): void {
     if (r.state.state === state && r.state.message === message) return;
+    const why = r.noPicture.note(state, message);
+    if (why) logger.warn('ndi', `${r.cfg.name}: no picture: ${why}`, r.cfg.id);
     r.state = { id: r.cfg.id, state, message, source: r.source ?? undefined };
     for (const wc of r.subscribers) this.send(wc, 'ndi:state', r.state);
   }
