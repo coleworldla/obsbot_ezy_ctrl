@@ -264,6 +264,25 @@ input[type='range'] { flex: 1; min-width: 40px; accent-color: var(--accent); hei
 .input.expsel.pending { opacity: 0.55; }
 /* on Auto exposure: the camera's own pick, shown quieter */
 .input.expsel.auto { color: var(--muted); }
+/* colour temperature and R / B gain on a white balance mode other than Manual: shown quieter, using one switches to Manual */
+.cpctl input[type='range'].auto { opacity: 0.55; }
+.cpgain { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cpgain.auto output { color: var(--muted); }
+/* the same settings as a column beside the colour scopes */
+.campanel.embedded { height: auto; flex: 1; min-height: 0; border-top: 0; background: transparent; }
+.campanel.embedded .cphead { height: 34px; padding: 0 10px; gap: 8px; }
+.campanel.embedded .cpstatus { min-width: 0; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.campanel.embedded .cpbody { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 12px; }
+.campanel.embedded .cpsection { flex: none; }
+.campanel.embedded .cplabel { width: 88px; }
+.campanel.embedded .input.expsel { width: 84px; }
+.campanel.embedded .cpctl output { width: 52px; }
+.campanel.embedded .input.sel { width: auto; flex: 1; min-width: 0; }
+.campanel.embedded .cprow.wide { flex-wrap: wrap; row-gap: 0; }
+.campanel.embedded .cprow.wide .cplabel { width: 100%; }
+.campanel.embedded .cprow.wide .cpctl { flex-basis: 100%; }
+.campanel.embedded .cpgain { justify-content: space-between; }
+.campanel.embedded .cpgain output { width: 34px; text-align: center; }
 select.input { padding: 0 6px; appearance: auto; }
 
 /* help / first run */
@@ -370,3 +389,77 @@ select.input { padding: 0 6px; appearance: auto; }
 .emptystage .helpbtns { justify-content: center; }
 
 a.b { text-decoration: none; display: inline-flex; align-items: center; }
+
+/* ---- colour scopes page (in place of the stage and the presets) ---- */
+.scopes { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.scmain { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.sctools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-rail); font-size: 12px; color: var(--text-2); }
+.sctools .grp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sctools .spacer { flex: 1; }
+.sctools input[type='range'] { flex: none; width: 88px; }
+.sctools output { width: 38px; font-size: 11px; color: var(--text); }
+.scseg { display: inline-flex; }
+.scseg .b { height: 26px; padding: 0 9px; font-size: 11px; color: var(--muted); border-radius: 0; white-space: nowrap; }
+.scseg .b + .b { margin-left: -1px; }
+.scseg .b:first-child { border-radius: 4px 0 0 4px; }
+.scseg .b:last-child { border-radius: 0 4px 4px 0; }
+.scseg .b.on { position: relative; border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.sctoggle { color: var(--muted); }
+.sctoggle.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.scfail { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--pgm); background: rgba(179, 45, 45, 0.18); color: #ffb3b6; font-size: 12px; }
+.scbody { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; min-width: 0; min-height: 0; }
+.scsingle { flex: 1; display: grid; gap: 6px; min-height: 0; }
+.scpiccol { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+.scrow { display: grid; gap: 6px; min-width: 0; min-height: 0; }
+.scrow.grow { flex: 1; }
+.scside { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 8px 12px; min-height: 0; }
+.sccol { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+.scgrid { flex: 1; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; min-height: 0; }
+.scpair { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sccell, .scpic { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-radius: 4px; border: 1px solid var(--line-2); }
+.sccell { display: flex; flex-direction: column; background: #090b0d; }
+.sccap { flex: none; display: flex; justify-content: space-between; gap: 8px; height: 18px; padding: 0 8px; line-height: 18px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.scplot { flex: 1; position: relative; min-width: 0; min-height: 0; }
+.scpic { background: #000; cursor: crosshair; }
+.scpic.line { cursor: ew-resize; }
+.scpic.grow { flex: 1; }
+.scpic.wide { flex: none; width: 100%; aspect-ratio: 16 / 9; max-height: 40%; }
+.scpic.wipe { flex: none; height: 44%; }
+.sccanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.scslot { position: absolute; top: 4px; padding: 1px 5px; border-radius: 2px; background: rgba(0, 0, 0, 0.6); font-family: var(--mono); font-size: 11px; font-weight: 700; pointer-events: none; }
+.scslot.tl { left: 6px; }
+.scslot.tr { right: 6px; }
+.scgrip { position: absolute; top: 50%; width: 8px; height: 28px; transform: translate(-50%, -50%); border-radius: 2px; background: rgba(255, 255, 255, 0.9); border: 1px solid rgba(0, 0, 0, 0.6); pointer-events: none; }
+.scwhy { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; background: rgba(0, 0, 0, 0.7); color: #e0a83a; font-size: 11px; pointer-events: none; }
+.scread { flex: none; min-width: 0; font-size: 11px; line-height: 16px; color: var(--muted); }
+.scnums { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.scspot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scread b { font-weight: 500; color: var(--text); }
+.scread b.hi { color: #ff7676; }
+.scread b.lo { color: #9c8cff; }
+.scread b.r { color: #ff9a9a; }
+.scread b.g { color: #9cff9f; }
+.scread b.bl { color: #a2baff; }
+.scsrc { flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.scsrcline { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; }
+.scsrcline .mono { flex: none; font-size: 11px; }
+.scsrcline > .muted { flex: none; white-space: nowrap; }
+.scname { min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scletter { flex: none; font-family: var(--mono); }
+.scnote { padding: 3px 8px; border-radius: 3px; border: 1px solid #6b4d12; background: #2a2008; color: #f5c46a; font-size: 11px; line-height: 15px; }
+/* room for two lines whatever it says, so the scopes above do not change size as differences come and go */
+.scdelta { flex: none; display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 2px 16px; min-height: 50px; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--bg-rail); font-size: 12px; }
+.schint.same { color: var(--accent-text); }
+.scempty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; border: 1px dashed var(--line-3); border-radius: 4px; color: var(--muted); font-size: 12px; text-align: center; }
+/* the colour column: the camera's own exposure, white balance and image settings */
+.sccolour { width: clamp(300px, 24vw, 360px); flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--bg-rail); }
+.sccolhead { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+.sccolname { flex: none; padding: 8px 10px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scwarnline, .scplain { flex: none; margin: 0; padding: 6px 10px 0; font-size: 11px; line-height: 15px; }
+.scwarnline { color: #e0a83a; }
+.scplain { color: var(--text-2); }
+/* rack cards while the scopes compare two cameras: A is the camera on stage, B is picked here */
+.cam .slot { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border-radius: 3px; border: 1px solid var(--line-3); background: transparent; color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 700; }
+.cam button.slot:hover { border-color: var(--text-2); color: var(--text); }
+.cam .slot.a.on { background: #4dd9ff; border-color: #4dd9ff; color: #0b0d10; }
+.cam .slot.b.on { background: #ff8c33; border-color: #ff8c33; color: #0b0d10; }

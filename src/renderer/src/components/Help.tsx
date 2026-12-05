@@ -145,6 +145,9 @@ export function Help({ info, update, autoCheck, onAutoCheck, onCheck, onInstall,
             Presets are unlimited and stored in this app with a thumbnail. Right-click a camera in the rack for program / preview tally. When something misbehaves, open <b>Log</b>.
           </div>
           <div className="note">
+            <b>Scopes</b> (top right) shows the camera on stage with a waveform, RGB parade, vectorscope and histogram, and its colour controls beside them. <b>Compare</b> adds a second camera to match: press <b>B</b> on its rack card.
+          </div>
+          <div className="note">
             <b>Tracking box</b> (above the picture) draws who the AI is following. It uses the camera&apos;s web preview, which allows two viewers at a time, so close the camera&apos;s web page if the box cannot connect.
           </div>
         </section>

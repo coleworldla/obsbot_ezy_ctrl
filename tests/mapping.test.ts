@@ -111,6 +111,7 @@ describe('built-in OSC scheme', () => {
     expect(parseBuiltinOsc({ type: 'osc', address: '/tally/pgm', args: [3] })).toEqual({ actionId: 'tally.pgm', phase: 'press', camera: 3 });
     expect(parseBuiltinOsc({ type: 'osc', address: '/cam/sel/tally/clear', args: [] })).toMatchObject({ actionId: 'tally.clear', phase: 'press', camera: null });
     expect(parseBuiltinOsc({ type: 'osc', address: '/app/panel', args: [] })).toEqual({ actionId: 'panel.toggle', phase: 'press' });
+    expect(parseBuiltinOsc({ type: 'osc', address: '/app/scopes', args: [] })).toEqual({ actionId: 'scopes.toggle', phase: 'press' });
   });
 
   it('builds addresses and the address list', () => {

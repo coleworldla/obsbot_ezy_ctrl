@@ -12,6 +12,8 @@ interface Props {
   onTally: (id: string, t: Tally) => void;
   onAdd: () => void;
   onEdit: (cam: CameraConfig) => void;
+  /** The colour scopes are open: the camera on stage is their camera A, and in a comparison any other camera can be picked as B. */
+  scopes?: { compare: boolean; b: string | null; onPickB: (id: string) => void };
 }
 
 const SRC: Record<string, string> = { ndi: 'NDI', rtsp: 'RTSP', srt: 'SRT', webui: 'WEB UI', webcam: 'WEBCAM', demo: 'DEMO' };
@@ -24,7 +26,7 @@ export function TallyBadge({ tally, mini = false }: { tally: Tally | undefined; 
   return <span className={`tally ${tally === 1 ? 'pgm' : 'pvw'}${mini ? ' overlay' : ''}`}>{tally === 1 ? 'PGM' : 'PVW'}</span>;
 }
 
-export function Rack({ cameras, status, selectedId, tally, onSelect, onTally, onAdd, onEdit }: Props) {
+export function Rack({ cameras, status, selectedId, tally, onSelect, onTally, onAdd, onEdit, scopes }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; cam: CameraConfig } | null>(null);
 
   return (
@@ -51,9 +53,26 @@ export function Rack({ cameras, status, selectedId, tally, onSelect, onTally, on
               <span className="idx">CAM {i + 1}</span>
               <span className="name">{c.name}</span>
               <span className="host">{c.host || SRC[c.videoSource]}</span>
+              {scopes?.compare &&
+                (selected ? (
+                  <span className="slot a on" title="Camera A on the scopes: the camera on stage">
+                    A
+                  </span>
+                ) : (
+                  <button
+                    className={`slot b${scopes.b === c.id ? ' on' : ''}`}
+                    title={scopes.b === c.id ? 'Camera B on the scopes' : 'Compare this camera as B'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      scopes.onPickB(c.id);
+                    }}
+                  >
+                    B
+                  </button>
+                ))}
             </div>
             <div className="miniwrap">
-              {selected ? (
+              {selected && !scopes ? (
                 <div className="mini">
                   {!mon && <span className={`led${s?.connected ? ' on' : s?.lastError ? ' warn' : ''}`} />}
                   ON STAGE
@@ -94,6 +113,7 @@ export function Rack({ cameras, status, selectedId, tally, onSelect, onTally, on
           onClose={() => setMenu(null)}
           items={[
             { label: 'Put on stage', onClick: () => onSelect(menu.cam.id) },
+            ...(scopes?.compare && menu.cam.id !== selectedId ? [{ label: 'Compare as B on the scopes', onClick: () => scopes.onPickB(menu.cam.id) }] : []),
             { label: isMonitor(menu.cam) ? 'Edit source…' : 'Edit camera…', onClick: () => onEdit(menu.cam) },
             { label: 'Tally: program (PGM)', onClick: () => onTally(menu.cam.id, 1) },
             { label: 'Tally: preview (PVW)', onClick: () => onTally(menu.cam.id, 2) },

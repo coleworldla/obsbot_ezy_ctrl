@@ -7,7 +7,10 @@ import { READBACK_EVENT, type Readback } from '../control/executor';
 interface Props {
   camera: CameraConfig;
   status?: CameraStatus;
-  onClose: () => void;
+  /** The drawer's Close button. */
+  onClose?: () => void;
+  /** Beside the colour scopes: exposure, white balance and image only, in one column, without the drawer's title and Close. */
+  embedded?: boolean;
 }
 
 const EV = [-3, -2.7, -2.3, -2, -1.7, -1.3, -1, -0.7, -0.3, 0, 0.3, 0.7, 1, 1.3, 1.7, 2, 2.3, 2.7, 3];
@@ -16,6 +19,9 @@ const AUTO_ZOOM = ['Off', 'Close-up', 'Half body', 'Above knees', 'Nine-head', '
 /** Auto-zoom framing that exists only for single-person tracking: the Tail 2 refuses it in group mode (OBSBOT's VISCA table). */
 const CLOSE_UP = 1;
 const WB = ['Auto', 'Daylight', 'Fluorescent', 'One-push', 'Tungsten', 'Manual', 'Cloudy'];
+const WB_ONE_PUSH = 3;
+/** The only white balance mode in which colour temperature and R / B gain move. */
+const WB_MANUAL = 5;
 const STYLES = ['Standard', 'Outdoor', 'Pastel', 'Custom'];
 
 /** Electron wraps errors thrown in the main process ("Error invoking remote method 'camera:set': Error: syntax error"); keep the camera's own words. */
@@ -62,16 +68,17 @@ function Toggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+/** `wide`: in the narrow column beside the scopes the control goes on its own line under the label. */
+function Row({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className="cprow">
+    <div className={`cprow${wide ? ' wide' : ''}`}>
       <span className="cplabel">{label}</span>
       <span className="cpctl">{children}</span>
     </div>
   );
 }
 
-export function CameraPanel({ camera, status, onClose }: Props) {
+export function CameraPanel({ camera, status, onClose, embedded = false }: Props) {
   const id = camera.id;
   const online = status?.connected ?? false;
   const live = status?.state;
@@ -260,6 +267,32 @@ export function CameraPanel({ camera, status, onClose }: Props) {
     void send({ key: key === 'shutter' ? 'shutterStep' : 'gainStep', value: dir }, key);
   };
 
+  /** Colour temperature and R / B gain only move on Manual white balance: on another mode, switch first, then change. */
+  const toManualWb = async (): Promise<boolean> => {
+    if (wbModeRef.current === WB_MANUAL) return true;
+    wbModeRef.current = WB_MANUAL;
+    optimistic({ wbMode: WB_MANUAL });
+    show({ wbMode: WB_MANUAL });
+    return send({ key: 'wbMode', value: WB_MANUAL });
+  };
+
+  /** The colour temperature slider: sent at most every 120 ms while dragging; the first move switches to Manual. */
+  const setColorTemp = (value: number) => {
+    show({ colorTemp: value });
+    if (sliderTimers.current.colorTemp) window.clearTimeout(sliderTimers.current.colorTemp);
+    sliderTimers.current.colorTemp = window.setTimeout(async () => {
+      if (!(await toManualWb())) return;
+      show({ colorTemp: value }); // switching to Manual read back the camera's own value; the pick still wins
+      void send({ key: 'colorTemp', value });
+    }, 120);
+  };
+
+  /** R− / R+ / B− / B+: one step, after switching to Manual when needed. */
+  const stepWbGain = async (key: 'rGainUp' | 'rGainDown' | 'bGainUp' | 'bGainDown') => {
+    if (!(await toManualWb())) return;
+    void send({ key });
+  };
+
   /** Live-state settings (tracking, focus/exposure/WB mode): show the click immediately, confirm from the poll. */
   const setLive = (s: CameraSet, patch: Partial<CameraLiveState>) => {
     optimistic(patch);
@@ -279,6 +312,11 @@ export function CameraPanel({ camera, status, onClose }: Props) {
   const focusAuto = pending.focusAuto ?? live?.focusAuto ?? full.focusAuto;
   const exposureAuto = pending.exposureAuto ?? live?.exposureAuto ?? full.exposureAuto;
   const wbMode = pending.wbMode ?? live?.wbMode ?? full.wbMode;
+  /** The mode as of the latest render, for changes that are sent a moment after the click or drag. */
+  const wbModeRef = useRef(wbMode);
+  wbModeRef.current = wbMode;
+  const wbManual = wbMode === WB_MANUAL;
+  const wbTitle = wbManual ? undefined : `Only moves on Manual white balance (now ${WB[wbMode] ?? 'another mode'}). Change it here to switch to Manual.`;
   // On Auto the camera keeps changing these; the 2 s poll has its latest picks.
   const shutter = exposureAuto ? (live?.shutter ?? full.shutter) : full.shutter;
   const gain = exposureAuto ? (live?.gain ?? full.gain) : full.gain;
@@ -300,28 +338,30 @@ export function CameraPanel({ camera, status, onClose }: Props) {
 
   return (
     <div
-      className="campanel"
+      className={`campanel${embedded ? ' embedded' : ''}`}
       onPointerDown={() => {
         activity.held = true;
       }}
     >
       <div className="cphead">
-        <span style={{ fontWeight: 700 }}>Camera settings · {camera.name}</span>
-        <span className={`mono ${err ? 'warn-text' : 'muted'}`} title={full.unsupported.length ? 'For these the panel shows the last value you set, or a default' : undefined}>
+        {!embedded && <span style={{ fontWeight: 700 }}>Camera settings · {camera.name}</span>}
+        <span className={`cpstatus mono ${err ? 'warn-text' : 'muted'}`} title={embedded ? statusText : full.unsupported.length ? 'For these the panel shows the last value you set, or a default' : undefined}>
           {statusText}
         </span>
         <span className="spacer" />
         <button className="b sm" disabled={!online} onClick={() => void load(true)} title="Read every setting again, including ones this camera did not answer before">
           Refresh
         </button>
-        <button className="b sm" onClick={onClose}>
-          Close
-        </button>
+        {!embedded && onClose && (
+          <button className="b sm" onClick={onClose}>
+            Close
+          </button>
+        )}
       </div>
 
       <div className="cpbody">
         {/* ---- AI tracking ---- */}
-        <section className="cpsection">
+        {!embedded && <section className="cpsection">
           <div className="lbl">AI tracking</div>
           <Row label="Tracking">
             <Toggle on={track} disabled={!online} onChange={(v) => setLive({ key: 'track', value: v }, { track: v })} />
@@ -353,18 +393,20 @@ export function CameraPanel({ camera, status, onClose }: Props) {
           <Row label="Only me">
             <Toggle on={full.onlyMe} disabled={!online} onChange={(v) => set({ key: 'onlyMe', value: v })} />
           </Row>
-        </section>
+        </section>}
 
         {/* ---- focus & exposure ---- */}
         <section className="cpsection">
-          <div className="lbl">Focus &amp; exposure</div>
-          <Row label="Focus">
-            <Seg value={focusAuto ? 'auto' : 'manual'} disabled={!online} options={[{ v: 'auto', label: 'Auto' }, { v: 'manual', label: 'Manual' }]} onChange={(v) => setLive({ key: 'focusAuto', value: v === 'auto' }, { focusAuto: v === 'auto' })} />
-            <button className="b sm" disabled={!online} onClick={() => set({ key: 'focusPush' })}>
-              One-push
-            </button>
-          </Row>
-          {!focusAuto && (
+          <div className="lbl">{embedded ? 'Exposure' : 'Focus & exposure'}</div>
+          {!embedded && (
+            <Row label="Focus">
+              <Seg value={focusAuto ? 'auto' : 'manual'} disabled={!online} options={[{ v: 'auto', label: 'Auto' }, { v: 'manual', label: 'Manual' }]} onChange={(v) => setLive({ key: 'focusAuto', value: v === 'auto' }, { focusAuto: v === 'auto' })} />
+              <button className="b sm" disabled={!online} onClick={() => set({ key: 'focusPush' })}>
+                One-push
+              </button>
+            </Row>
+          )}
+          {!embedded && !focusAuto && (
             <Row label="Focus position">
               <input type="range" min={0} max={100} value={full.focusPos} disabled={!online} onChange={(e) => setSlider('focusPos', Number(e.target.value))} />
               <output className="mono">{full.focusPos}</output>
@@ -428,37 +470,36 @@ export function CameraPanel({ camera, status, onClose }: Props) {
                 </option>
               ))}
             </select>
-            {wbMode === 3 && (
+            {wbMode === WB_ONE_PUSH && (
               <button className="b sm" disabled={!online} onClick={() => set({ key: 'wbPush' })}>
                 Trigger
               </button>
             )}
           </Row>
-          {wbMode === 5 && (
-            <>
-              <Row label="Colour temp">
-                <input type="range" min={2000} max={10000} step={100} value={full.colorTemp} disabled={!online} onChange={(e) => setSlider('colorTemp', Number(e.target.value))} />
-                <output className="mono">{`${full.colorTemp} K`}</output>
-              </Row>
-              <Row label="R / B gain">
-                <button className="b sm" disabled={!online} onClick={() => set({ key: 'rGainDown' })}>
-                  R−
-                </button>
-                <output className="mono">{full.rGain}</output>
-                <button className="b sm" disabled={!online} onClick={() => set({ key: 'rGainUp' })}>
-                  R+
-                </button>
-                <button className="b sm" disabled={!online} onClick={() => set({ key: 'bGainDown' })}>
-                  B−
-                </button>
-                <output className="mono">{full.bGain}</output>
-                <button className="b sm" disabled={!online} onClick={() => set({ key: 'bGainUp' })}>
-                  B+
-                </button>
-              </Row>
-            </>
-          )}
-          <Row label="Style">
+          {/* Always shown: on another mode they are dimmed, and using one switches white balance to Manual first. */}
+          <Row label="Colour temp">
+            <input type="range" className={wbManual ? undefined : 'auto'} min={2000} max={10000} step={100} value={full.colorTemp} disabled={!online} title={wbTitle} onChange={(e) => setColorTemp(Number(e.target.value))} />
+            <output className={`mono${wbManual ? '' : ' muted'}`}>{`${full.colorTemp} K`}</output>
+          </Row>
+          <Row label="R / B gain" wide>
+            <span className={`cpgain${wbManual ? '' : ' auto'}`} title={wbTitle}>
+              <button className="b sm" disabled={!online} onClick={() => void stepWbGain('rGainDown')}>
+                R−
+              </button>
+              <output className="mono">{full.rGain}</output>
+              <button className="b sm" disabled={!online} onClick={() => void stepWbGain('rGainUp')}>
+                R+
+              </button>
+              <button className="b sm" disabled={!online} onClick={() => void stepWbGain('bGainDown')}>
+                B−
+              </button>
+              <output className="mono">{full.bGain}</output>
+              <button className="b sm" disabled={!online} onClick={() => void stepWbGain('bGainUp')}>
+                B+
+              </button>
+            </span>
+          </Row>
+          <Row label="Style" wide>
             <Seg value={full.style} disabled={!online} options={STYLES.map((label, v) => ({ v, label }))} onChange={(v) => set({ key: 'style', value: v })} />
           </Row>
           {(['bright', 'contrast', 'saturation', 'sharpness', 'hue'] as const).map((key) => (

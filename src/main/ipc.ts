@@ -165,7 +165,7 @@ export function registerIpc({ store, presets, settings, mappings, manager, video
     if (cfg) ndi.subscribe(cfg, e.sender);
   });
   handle('ndi:unsubscribe', (e, id: string) => ndi.unsubscribe(id, e.sender));
-  handle('ndi:focus', (_e, id: string | null) => ndi.focus(id));
+  handle('ndi:focus', (_e, ids: string | string[] | null) => ndi.focus(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : typeof ids === 'string' ? ids : null));
 
   // ---- pan / tilt / zoom ----
   handle('ptz:drive', (_e, id: string, dir: JogDir, pan: number, tilt: number) => manager.get(id).jog(dir, pan, tilt));

@@ -2,6 +2,21 @@
 
 All notable changes to EZY CTRL. Each version here has a matching GitHub Release with the Windows installer attached.
 
+## [Unreleased]
+
+### Added
+- **Colour scopes.** The new **Scopes** button in the header swaps the stage and the presets for a colour page; the rack stays for picking cameras, and keys, MIDI and OSC keep driving the camera on stage.
+  - **Single**: the camera on stage with a waveform, RGB parade, vectorscope and histogram, and under the picture its average luma, clipping at white and black, average R G B and R − B.
+  - **Compare**: two cameras, to match one to the other. A (cyan) is the camera on stage, B (orange) is picked with the **B** button on a rack card. Side by side, or an A | B wipe over the scopes of both. A strip says what differs in plain words (brighter / darker, warmer / cooler, greener / more magenta, and by how much). **Swap A ⇄ B** puts B on stage.
+  - **Zebra** (level 50–100 %), **false colour** and a click-to-place **spot meter** on the picture.
+  - **Camera colour** column: white balance, colour temp, R / B gain, style, brightness, contrast, saturation, sharpness, hue and exposure of the camera being matched (B in Compare), the same controls as Camera settings. It changes the camera's own picture on every output.
+  - Works with NDI, RTSP, SRT, Webcam and Demo pictures. An NDI camera on the low-bandwidth proxy is scoped from that smaller picture, and the page says so. The Web UI source cannot be scoped. Video-only sources can be scoped and compared, but have nothing to adjust.
+  - No key to start with: give it a key or MIDI button in Mapping (*Show / hide colour scopes*); OSC `/app/scopes`.
+  - Not in yet: an automatic "match B to A" button.
+
+### Changed
+- **Colour temp and R / B gain are always in Camera settings.** They used to appear only on Manual white balance. Now they show, dimmed, on every mode, and moving one switches White balance to Manual first, the way Shutter and ISO do with exposure.
+
 ## [0.8.19] - 2026-12-02
 
 ### Added

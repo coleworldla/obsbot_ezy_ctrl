@@ -40,6 +40,7 @@ export interface ExecContext {
   toggleMapping: () => void;
   togglePanel: () => void;
   toggleTrackBox: () => void;
+  toggleScopes: () => void;
   saveShow: () => void;
   openShow: () => void;
 }
@@ -124,6 +125,9 @@ export class ActionExecutor {
         return;
       case 'trackbox.toggle':
         if (inv.phase === 'press') c.toggleTrackBox();
+        return;
+      case 'scopes.toggle':
+        if (inv.phase === 'press') c.toggleScopes();
         return;
       case 'show.save':
         if (inv.phase === 'press') c.saveShow();
