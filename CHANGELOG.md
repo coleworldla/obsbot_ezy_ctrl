@@ -2,7 +2,7 @@
 
 All notable changes to EZY CTRL. Each version here has a matching GitHub Release with the Windows installer attached.
 
-## [Unreleased]
+## [0.8.20] - 2026-12-04
 
 ### Added
 - **Colour scopes.** The new **Scopes** button in the header swaps the stage and the presets for a colour page; the rack stays for picking cameras, and keys, MIDI and OSC keep driving the camera on stage.
