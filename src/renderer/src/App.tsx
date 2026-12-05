@@ -3,6 +3,8 @@ import { keyInputFrom, matchMappings, parseBuiltinOsc, ZOOM_SPEED_MAX, type Inpu
 import type { AppInfo, CameraConfig, CameraStatus, LogEntry, OscStatus, Preset, RecallSpeed, Settings, ShowStatus, Tally, UpdateStatus } from '../../shared/types';
 import { isMonitor } from '../../shared/types';
 import type { ShowOperator } from '../../shared/show';
+import { sourceQuality } from '../../shared/scopes/math';
+import { resolveSlots } from '../../shared/scopes/settings';
 import { AskHost, confirmAsk } from './components/Ask';
 import { CameraDialog } from './components/CameraDialog';
 import { OscMapPanel } from './components/OscMapPanel';
@@ -13,10 +15,13 @@ import { LogPanel } from './components/LogPanel';
 import { MappingPanel, mappingId, type LearnState, type MonitorEntry } from './components/MappingPanel';
 import { Presets } from './components/Presets';
 import { Rack } from './components/Rack';
+import { ScopesPage } from './components/ScopesPage';
 import { ShowMenu } from './components/ShowMenu';
 import { Stage } from './components/Stage';
 import { ActionExecutor, type CamState, type ExecContext, type Speed } from './control/executor';
 import { MidiManager, type MidiDeviceInfo } from './control/midi';
+import { cameraFrames } from './scopes/hooks';
+import { scopesStore, useScopes } from './scopes/store';
 import { dispatchNdiFrame, dispatchNdiState } from './video/ndi';
 import { dispatchVideoEvent, dropPlayer, snapshotFor } from './video/player';
 
@@ -66,6 +71,33 @@ function layoutCheck(): string {
   }
   const list = [...found].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k));
   return `layout-check ${vw}x${vh} @${window.devicePixelRatio}: ${list.length ? list.join(' | ') : 'clean'}`;
+}
+
+/** For scripted runs: how many screen refreshes the window got since the first scopes-check was asked for. */
+let screenFrames = 0;
+function countScreenFrames(): void {
+  screenFrames++;
+  requestAnimationFrame(countScreenFrames);
+}
+
+/** For scripted runs: what the scopes are doing, and how far the GPU's numbers are from the same analysis on the CPU. */
+function scopesCheck(): string {
+  const api = window.__ezyScopes;
+  if (!api) return 'scopes-check: not loaded';
+  const d = api.diagnostics();
+  const parts = [`scopes-check engine=${d.engine} failure=${d.failure ?? 'none'} views=${d.views} analyses=${d.analyses} draws=${d.draws} passes=${d.passes} resizes=${d.resizes} pass=${d.passMs.toFixed(2)}ms screen-frames=${screenFrames}`];
+  for (const id of d.watched) {
+    const gpu = api.stats(id);
+    const cpu = api.cpu(id)?.stats;
+    if (!gpu || !cpu) {
+      parts.push(`${id}: ${gpu ? 'no cpu reference' : 'no numbers yet'}`);
+      continue;
+    }
+    const off = Math.max(...(['y', 'r', 'g', 'b'] as const).map((k) => Math.abs(gpu.stats.mean[k] - cpu.mean[k])));
+    const spot = gpu.spot ? ` spot ${Math.round(gpu.spot.r * 255)},${Math.round(gpu.spot.g * 255)},${Math.round(gpu.spot.b * 255)}` : '';
+    parts.push(`${id}: ${gpu.grid ? `${gpu.grid.cols}x${gpu.grid.rows}` : 'no grid'} luma ${(gpu.stats.mean.y * 100).toFixed(1)}% gpu-vs-cpu ${(off * 100).toFixed(2)} points${spot}`);
+  }
+  return parts.join(' | ');
 }
 
 function isTyping(e: KeyboardEvent): boolean {
@@ -120,6 +152,8 @@ export default function App() {
   const [showMapping, setShowMapping] = useState(false);
   const [showOscMap, setShowOscMap] = useState(false);
   const [showPanel, setShowPanel] = useState(false);
+  /** The colour scopes page, in place of the stage and the presets. Always closed at launch. */
+  const [showScopes, setShowScopes] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [welcomeSkipped, setWelcomeSkipped] = useState(false);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -254,10 +288,29 @@ export default function App() {
     for (const c of cameras) if (c.videoSource === 'ndi') window.ezy.ndi.subscribe(c.id).catch(() => undefined);
   }, [cameras]);
 
-  // Full NDI frame rate for the camera on stage, a trickle for the rack thumbnails.
+  // ---- colour scopes: camera A is the one on stage, B the one it is compared with ----
+  const scopesMode = useScopes((s) => s.mode);
+  const scopesCamB = useScopes((s) => s.camB);
+  const scopeSlots = useMemo(
+    () =>
+      resolveSlots(
+        cameras.map((c) => ({ id: c.id, scopable: sourceQuality(c).scopable })),
+        selectedId,
+        scopesCamB,
+      ),
+    [cameras, selectedId, scopesCamB],
+  );
+  const scopesOpen = showScopes && scopeSlots.a !== null;
+  const scopesCompare = scopesOpen && scopesMode === 'compare';
+  const scopesB = scopesCompare ? scopeSlots.b : null;
+
+  // The scopes read the cameras' pictures by id; keep them told what each camera's source is.
+  useEffect(() => cameraFrames.setCameras(cameras), [cameras]);
+
+  // Full NDI frame rate for the camera on stage (and the one it is compared with on the scopes), a trickle for the rack thumbnails.
   useEffect(() => {
-    window.ezy.ndi.focus(selectedId).catch(() => undefined);
-  }, [selectedId]);
+    window.ezy.ndi.focus(selectedId && scopesB ? [selectedId, scopesB] : selectedId).catch(() => undefined);
+  }, [selectedId, scopesB]);
 
   const selected = cameras.find((c) => c.id === selectedId) ?? null;
   const selectedOnline = selected ? (status[selected.id]?.connected ?? false) : false;
@@ -375,6 +428,7 @@ export default function App() {
     toggleMapping: () => setShowMapping((v) => !v),
     togglePanel: () => setShowPanel((v) => !v),
     toggleTrackBox: () => setTrackBox((v) => !v),
+    toggleScopes: () => setShowScopes((v) => !v),
     saveShow: () => void saveShow(),
     openShow: () => openShow(),
   };
@@ -546,6 +600,78 @@ export default function App() {
     if (steps.includes('oscmap')) timers.push(window.setTimeout(() => setShowOscMap(true), 3000));
     if (steps.includes('oscmap-scroll')) timers.push(window.setTimeout(() => document.querySelector('.oscmap-body')?.scrollTo({ top: 1500 }), 4500));
     if (steps.includes('panel')) timers.push(window.setTimeout(() => setShowPanel(true), 3000));
+    // cam-2: put the second camera of the rack on stage.
+    const camStep = steps.find((s) => /^cam-[0-9]+$/.test(s));
+    if (camStep)
+      timers.push(
+        window.setTimeout(() => {
+          const c = ctxRef.current.cameras[Number(camStep.slice(4)) - 1];
+          if (c) ctxRef.current.selectCamera(c.id);
+        }, 2500),
+      );
+    // Colour scopes: open the page in the asked layout and overlay, drop a spot meter, cross-check GPU against CPU.
+    if (steps.some((s) => s.startsWith('scopes'))) {
+      const has = (s: string) => steps.includes(s);
+      timers.push(
+        window.setTimeout(() => {
+          scopesStore.set({
+            mode: has('scopes-compare') || has('scopes-wipe') ? 'compare' : 'single',
+            compareView: has('scopes-wipe') ? 'wipe' : 'side',
+            overlay: has('scopes-zebra') ? 'zebra' : has('scopes-false') ? 'false' : 'off',
+          });
+          setShowScopes(true);
+        }, 3000),
+      );
+      if (has('scopes-spot'))
+        timers.push(
+          window.setTimeout(() => {
+            const id = ctxRef.current.selectedId;
+            if (id) scopesStore.setSpot(id, { x: 0.5, y: 0.5 });
+          }, 3500),
+        );
+      // The colour column: drag colour temperature to 6500 K and press R+ twice, on whatever white balance mode the camera is in.
+      if (has('scopes-wb'))
+        timers.push(
+          window.setTimeout(() => {
+            const row = (label: string) => [...document.querySelectorAll<HTMLElement>('.sccolour .cprow')].find((r) => r.querySelector('.cplabel')?.textContent === label);
+            const temp = row('Colour temp')?.querySelector('input');
+            if (temp) {
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(temp, '6500');
+              temp.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            const plus = [...(row('R / B gain')?.querySelectorAll<HTMLElement>('.b') ?? [])].find((b) => b.textContent === 'R+');
+            window.setTimeout(() => plus?.click(), 1500);
+            window.setTimeout(() => plus?.click(), 1600);
+          }, 4500),
+        );
+      // Pick the last camera of the rack as B, then swap A and B, as the rack's B button and the toolbar's Swap do.
+      if (has('scopes-pickb')) timers.push(window.setTimeout(() => [...document.querySelectorAll<HTMLElement>('.cam button.slot')].pop()?.click(), 4500));
+      if (has('scopes-swap')) timers.push(window.setTimeout(() => [...document.querySelectorAll<HTMLElement>('.sctools .b')].find((b) => b.textContent?.startsWith('Swap'))?.click(), 5500));
+      // Feed every NDI camera a synthetic picture the way the main process delivers frames (RGBX with alpha 0, padded
+      // rows): a grey ramp over 75 % red, green and blue. Its means are 37.5 % each.
+      if (has('scopes-fake-ndi')) {
+        const w = 640;
+        const h = 360;
+        const stride = w * 4 + 32;
+        const data = new Uint8Array(stride * h);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const i = y * stride + x * 4;
+            if (y < h / 2) data[i] = data[i + 1] = data[i + 2] = Math.round((x / (w - 1)) * 255);
+            else data[i + Math.min(2, Math.floor((x / w) * 3))] = 191;
+          }
+        }
+        timers.push(
+          window.setInterval(() => {
+            for (const c of ctxRef.current.cameras) if (c.videoSource === 'ndi') dispatchNdiFrame({ id: c.id, width: w, height: h, stride, data, ts: Date.now() });
+          }, 100),
+        );
+      }
+      if (has('scopes-close')) timers.push(window.setTimeout(() => setShowScopes(false), 6000));
+      // Twice, three seconds apart: the difference in "analyses" is the rate the scopes keep up with the pictures.
+      if (has('scopes-check')) timers.push(window.setTimeout(countScreenFrames, 6000));
+      if (has('scopes-check')) for (const at of [7000, 10000]) timers.push(window.setTimeout(() => void window.ezy.log.report('info', scopesCheck()), at));
+    }
     // Fold both side columns away, as the thin strips beside them do.
     if (steps.includes('fold')) timers.push(window.setTimeout(() => document.querySelectorAll<HTMLElement>('.fold').forEach((b) => b.click()), 4000));
     // Log what sticks out of the window or is cut off inside its box (not "…" text, not scrolled lists).
@@ -674,7 +800,10 @@ export default function App() {
             update {update.percent ?? 0}%
           </span>
         )}
-        <button className={`hb${showPanel ? ' active' : ''}`} onClick={() => setShowPanel((v) => !v)} title="Camera settings (I)" disabled={!selected}>
+        <button className={`hb${scopesOpen ? ' active' : ''}`} onClick={() => setShowScopes((v) => !v)} title="Colour scopes: waveform, RGB parade, vectorscope and histogram, to expose a camera and match cameras to each other" disabled={!selected}>
+          Scopes
+        </button>
+        <button className={`hb${showPanel && !scopesOpen ? ' active' : ''}`} onClick={() => setShowPanel((v) => !v)} title={scopesOpen ? 'While the scopes are open, the colour settings are in the column beside them' : 'Camera settings (I)'} disabled={!selected || scopesOpen}>
           Camera
         </button>
         <button className={`hb${showMapping ? ' active' : ''}`} onClick={() => setShowMapping((v) => !v)} title="Mapping (M)">
@@ -694,12 +823,26 @@ export default function App() {
       </header>
 
       <div className="body">
-        {!fold.rack && <Rack cameras={cameras} status={status} selectedId={selectedId} tally={tally} onSelect={setSelectedId} onTally={setTally} onAdd={() => setShowAdd(true)} onEdit={setEditCamera} />}
+        {!fold.rack && (
+          <Rack
+            cameras={cameras}
+            status={status}
+            selectedId={selectedId}
+            tally={tally}
+            onSelect={setSelectedId}
+            onTally={setTally}
+            onAdd={() => setShowAdd(true)}
+            onEdit={setEditCamera}
+            scopes={scopesOpen ? { compare: scopesCompare, b: scopesB, onPickB: (id) => scopesStore.set({ camB: id }) } : undefined}
+          />
+        )}
         <button className="fold" onClick={() => toggleFold('rack')} title={fold.rack ? 'Show the cameras' : 'Fold the cameras away (more room for the picture)'}>
           {fold.rack ? '›' : '‹'}
         </button>
 
-        {selected ? (
+        {scopesOpen && selected ? (
+          <ScopesPage cameras={cameras} status={status} a={selected} b={cameras.find((c) => c.id === scopeSlots.b) ?? null} onSelect={setSelectedId} onClose={() => setShowScopes(false)} />
+        ) : selected ? (
           <Stage
             camera={selected}
             status={status[selected.id]}
@@ -743,10 +886,12 @@ export default function App() {
 
         {showHelp && cameras.length > 0 && <Help {...helpProps} onClose={() => setShowHelp(false)} />}
 
-        <button className="fold" onClick={() => toggleFold('presets')} title={fold.presets ? 'Show the presets' : 'Fold the presets away (more room for the picture)'}>
-          {fold.presets ? '‹' : '›'}
-        </button>
-        {!fold.presets && <Presets
+        {!scopesOpen && (
+          <button className="fold" onClick={() => toggleFold('presets')} title={fold.presets ? 'Show the presets' : 'Fold the presets away (more room for the picture)'}>
+            {fold.presets ? '‹' : '›'}
+          </button>
+        )}
+        {!scopesOpen && !fold.presets && <Presets
           camera={selected}
           online={selectedOnline}
           monitor={isMonitor(selected)}
@@ -790,7 +935,7 @@ export default function App() {
 
       {showOscMap && settings && <OscMapPanel cameras={cameras} presets={presets} settings={settings} oscStatus={oscStatus} onSettings={(patch) => void updateSettings(patch)} onClose={() => setShowOscMap(false)} />}
 
-      {showPanel && selected && !isMonitor(selected) && <CameraPanel camera={selected} status={status[selected.id]} onClose={() => setShowPanel(false)} />}
+      {showPanel && !scopesOpen && selected && !isMonitor(selected) && <CameraPanel camera={selected} status={status[selected.id]} onClose={() => setShowPanel(false)} />}
 
       {showLog && (
         <LogPanel

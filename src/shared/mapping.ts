@@ -162,6 +162,8 @@ export const ACTIONS: ActionDef[] = [
 
   { id: 'panel.toggle', label: 'Show / hide camera settings', group: 'App', kind: 'trigger', osc: '/app/panel', key: k('i') },
   { id: 'trackbox.toggle', label: 'Show / hide tracking box', group: 'App', kind: 'trigger', osc: '/app/trackbox' },
+  // No key by default: a slip of the finger must not swap the stage for the scopes in the middle of a show.
+  { id: 'scopes.toggle', label: 'Show / hide colour scopes', group: 'App', kind: 'trigger', osc: '/app/scopes' },
   { id: 'show.save', label: 'Save show', group: 'App', kind: 'trigger', osc: '/app/show/save', key: k('s', { ctrl: true, shift: true }) },
   { id: 'show.open', label: 'Open show…', group: 'App', kind: 'trigger', osc: '/app/show/open', key: k('o', { ctrl: true }) },
   { id: 'log.toggle', label: 'Show / hide log', group: 'App', kind: 'trigger', osc: '/app/log', key: k('l') },
@@ -307,7 +309,7 @@ export const oscSlugUsable = (slug: string): boolean => slug !== '' && !/^\d+$/.
  *   /cam/<i>/zoom/speed/up                /cam/<i>/zoom/speed/down     /cam/<i>/track [0|1]
  *   /cam/<i>/record [0|1]                 /cam/<i>/rotate [0|1]        /cam/<i>/focus/push
  *   /app/log                              /app/mapping                 /app/panel      /app/trackbox
- *   /app/show/save                        /app/show/open
+ *   /app/scopes                           /app/show/save               /app/show/open
  * <i> is the camera's name slug (/cam/stage_left/…), its 1-based rack number, or "sel" for the selected camera.
  * Presets likewise: /cam/<i>/preset/<n> by rail position or /cam/<i>/preset/<name-slug>.
  */
@@ -316,7 +318,7 @@ export function parseBuiltinOsc(input: OscInput): Invocation | null {
   const v = num(input.args[0]);
   const parts = input.address.split('/').filter(Boolean);
   if (parts[0] === 'app' && parts.length === 2) {
-    const id = parts[1] === 'log' ? 'log.toggle' : parts[1] === 'mapping' ? 'mapping.toggle' : parts[1] === 'panel' ? 'panel.toggle' : parts[1] === 'trackbox' ? 'trackbox.toggle' : null;
+    const id = parts[1] === 'log' ? 'log.toggle' : parts[1] === 'mapping' ? 'mapping.toggle' : parts[1] === 'panel' ? 'panel.toggle' : parts[1] === 'trackbox' ? 'trackbox.toggle' : parts[1] === 'scopes' ? 'scopes.toggle' : null;
     return id ? { actionId: id, phase: 'press' } : null;
   }
   if (parts[0] === 'app' && parts[1] === 'show' && parts.length === 3 && (parts[2] === 'save' || parts[2] === 'open')) {
@@ -428,7 +430,7 @@ export function oscAddressList(count: number): string[] {
       else out.push(addr);
     }
   }
-  out.push('/cam/<i>/tally <0|1|2>', '/tally/pgm <i>', '/tally/pvw <i>', '/app/panel', '/app/trackbox', '/app/log', '/app/mapping', '/app/show/save', '/app/show/open');
+  out.push('/cam/<i>/tally <0|1|2>', '/tally/pgm <i>', '/tally/pvw <i>', '/app/panel', '/app/trackbox', '/app/scopes', '/app/log', '/app/mapping', '/app/show/save', '/app/show/open');
   return out;
 }
 
@@ -509,6 +511,7 @@ export function oscMapRows(cameras: { id: string; name: string; kind?: string }[
   push('Global', '/tally/pvw', byName ? '<name> or <i>' : '<i>', 'Camera preview');
   push('Global', '/app/panel', '', 'Toggle the camera settings drawer');
   push('Global', '/app/trackbox', '', 'Toggle the AI tracking box over the picture');
+  push('Global', '/app/scopes', '', 'Toggle the colour scopes page');
   push('Global', '/app/show/save', '', 'Save the show to its .ezy file (asks for a file the first time)');
   push('Global', '/app/show/open', '', 'Open a show: shows the file picker on this computer');
   push('Global', '/app/log', '', 'Toggle the Log');

@@ -43,7 +43,7 @@ export class NdiManager {
   private extraIps = new Set<string>();
   private finderStale = false;
   private finderBusy: Promise<unknown> = Promise.resolve();
-  private focusedId: string | null = null;
+  private focused = new Set<string>();
 
   private lastLogged: string | null = null;
   /** Whether a camera's VISCA control answers (set by the app); gates the "one Tail 2 left" fallback. */
@@ -58,9 +58,9 @@ export class NdiManager {
     return this.status();
   }
 
-  /** The camera currently on stage gets full frame rate; the others are throttled. */
-  focus(id: string | null): void {
-    this.focusedId = id;
+  /** The camera on stage (and both cameras of a scopes comparison) get the full frame rate; the others are throttled. */
+  focus(ids: string | readonly string[] | null): void {
+    this.focused = new Set(ids === null ? [] : typeof ids === 'string' ? [ids] : ids);
   }
 
   /** Load the runtime once; safe to call repeatedly. */
@@ -258,7 +258,7 @@ export class NdiManager {
           if (type === NDI_FRAME_VIDEO) {
             idleSince = Date.now();
             const now = Date.now();
-            const fps = this.focusedId === r.cfg.id || r.subscribers.size === 0 ? FPS_FOCUSED : FPS_BACKGROUND;
+            const fps = this.focused.has(r.cfg.id) || r.subscribers.size === 0 ? FPS_FOCUSED : FPS_BACKGROUND;
             if (now - r.lastFrameAt >= 1000 / fps - 2) {
               try {
                 const data = lib.copyVideo(frame);

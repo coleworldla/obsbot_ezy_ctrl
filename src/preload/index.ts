@@ -136,7 +136,7 @@ export const api = {
     sources: (extraIp?: string) => invoke<NdiSource[]>('ndi:sources', extraIp),
     subscribe: (id: string) => invoke<void>('ndi:subscribe', id),
     unsubscribe: (id: string) => invoke<void>('ndi:unsubscribe', id),
-    focus: (id: string | null) => invoke<void>('ndi:focus', id),
+    focus: (ids: string | string[] | null) => invoke<void>('ndi:focus', ids),
     onFrame: (cb: (f: NdiFrame) => void) => on<NdiFrame>('ndi:frame', cb),
     onState: (cb: (s: NdiStateMessage) => void) => on<NdiStateMessage>('ndi:state', cb),
   },
