@@ -2,6 +2,14 @@
 
 All notable changes to EZY CTRL. Each version here has a matching GitHub Release with the Windows installer attached.
 
+## [0.8.21] - 2026-12-08
+
+### Fixed
+- **NDI pictures run at the camera's own frame rate, with no dropped frames.** The app used to pass on at most 30 frames a second for the camera on stage and 8 for the rack thumbnails. So a 60 fps camera showed only every other frame. Even a 30 fps camera lost a frame now and then, whenever one arrived a couple of milliseconds early. Cameras looked jerky while they moved. Now every frame the camera sends is shown, on stage and in the rack alike, and the stage overlay's fps reads what the camera sends.
+  - Measured with five test NDI cameras: every frame reaches the window (before: half dropped on stage at 60 fps, three quarters or more in the rack), 1 to 3 ms after it was sent.
+  - It costs some CPU. With five cameras at 30 fps, the app's main and window processes each use about a third of one CPU core (before: about a sixth). The window stays smooth to work in.
+  - One exception: a rack thumbnail of a camera set to the full-quality stream (`bandwidth=high`, 1080p) still shows 8 frames a second, because every frame of several of those would swamp the computer. On stage it gets every frame.
+
 ## [0.8.20] - 2026-12-04
 
 ### Added

@@ -2,21 +2,20 @@
  * NDI receive for the viewport: one receiver per camera, frames fanned out to the renderer as
  * RGBA buffers over IPC ('ndi:frame'), state on 'ndi:state'. Uses the NDI "lowest bandwidth"
  * proxy stream by default: a ~640x360 picture that costs the camera and this machine very little.
+ * Frames go to the window at the camera's own rate (see framegate.ts).
  */
 import type { WebContents } from 'electron';
 import type { CameraConfig, NdiFrame, NdiSource, NdiStateMessage, NdiStatus } from '../../shared/types';
 import { errMsg, logger } from '../log';
 import { BANDWIDTH_HIGHEST, BANDWIDTH_LOWEST, COLOR_RGBX_RGBA, NDI_FRAME_ERROR, NDI_FRAME_VIDEO, NdiLib, type RawSource } from './lib';
 import { findNdiRuntime, ndiNotFoundMessage, ndiRuntimeDownloadUrl } from './runtime';
+import { FrameGate } from './framegate';
 import { NoPictureLog } from './nopicture';
 import { pickAutoSource } from './pick';
 
 const CAPTURE_TIMEOUT_MS = 500;
 const STOP_TIMEOUT_MS = 2500; // how long quitting waits for receivers to be destroyed
 const RESOLVE_RETRY_MS = 3000;
-/** Frame rate delivered to the renderer: full for the camera on stage, a trickle for rack thumbnails. */
-const FPS_FOCUSED = 30;
-const FPS_BACKGROUND = 8;
 
 interface Receiver {
   cfg: CameraConfig;
@@ -31,7 +30,8 @@ interface Receiver {
   state: NdiStateMessage;
   /** Puts the reason for a missing picture in the log, once per reason. */
   noPicture: NoPictureLog;
-  lastFrameAt: number;
+  /** Decides which frames go to the window. */
+  gate: FrameGate;
   frames: number;
 }
 
@@ -58,7 +58,7 @@ export class NdiManager {
     return this.status();
   }
 
-  /** The camera on stage (and both cameras of a scopes comparison) get the full frame rate; the others are throttled. */
+  /** The camera on stage (and both cameras of a scopes comparison): they get every frame even of a full-quality stream. */
   focus(ids: string | readonly string[] | null): void {
     this.focused = new Set(ids === null ? [] : typeof ids === 'string' ? [ids] : ids);
   }
@@ -138,7 +138,7 @@ export class NdiManager {
       r = undefined;
     }
     if (!r) {
-      r = { cfg, subscribers: new Set(), stop: false, done: Promise.resolve(), inst: null, source: null, seen: [], state: { id: cfg.id, state: 'idle' }, noPicture: new NoPictureLog(), lastFrameAt: 0, frames: 0 };
+      r = { cfg, subscribers: new Set(), stop: false, done: Promise.resolve(), inst: null, source: null, seen: [], state: { id: cfg.id, state: 'idle' }, noPicture: new NoPictureLog(), gate: new FrameGate(), frames: 0 };
       this.receivers.set(cfg.id, r);
       r.done = this.run(r);
     }
@@ -246,7 +246,7 @@ export class NdiManager {
         logger.info('ndi', `${r.cfg.name}: connecting to "${src.p_ndi_name}" (${src.p_url_address ?? 'no url'})`, r.cfg.id);
         r.inst = lib.recvCreate(src, { colorFormat: COLOR_RGBX_RGBA, bandwidth: wantHigh ? BANDWIDTH_HIGHEST : BANDWIDTH_LOWEST, name: `EZY CTRL ${r.cfg.name}` });
         lib.recvConnect(r.inst, src);
-        r.lastFrameAt = Date.now();
+        r.gate = new FrameGate();
         let idleSince = Date.now();
         // ---- capture loop ----
         while (!r.stop) {
@@ -258,11 +258,9 @@ export class NdiManager {
           if (type === NDI_FRAME_VIDEO) {
             idleSince = Date.now();
             const now = Date.now();
-            const fps = this.focused.has(r.cfg.id) || r.subscribers.size === 0 ? FPS_FOCUSED : FPS_BACKGROUND;
-            if (now - r.lastFrameAt >= 1000 / fps - 2) {
+            if (r.gate.pass(now, frame.xres, frame.yres, this.focused.has(r.cfg.id))) {
               try {
                 const data = lib.copyVideo(frame);
-                r.lastFrameAt = now;
                 r.frames += 1;
                 if (r.frames === 1) {
                   logger.info('ndi', `${r.cfg.name}: receiving ${frame.xres}x${frame.yres} @ ${frame.frame_rate_N}/${frame.frame_rate_D} fps`, r.cfg.id);
