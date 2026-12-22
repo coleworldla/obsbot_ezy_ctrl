@@ -7,8 +7,7 @@
  *   { kind: 'end', id, session, reason }           ffmpeg died; a restart follows automatically
  */
 import type { WebContents } from 'electron';
-import type { CameraConfig, VideoEvent } from '../../shared/types';
-import { isStreamable } from './ffmpeg';
+import { isStreamed, type CameraConfig, type VideoEvent } from '../../shared/types';
 import { VideoStream } from './stream';
 
 interface Entry {
@@ -19,6 +18,10 @@ interface Entry {
 
 export class VideoManager {
   private readonly entries = new Map<string, Entry>();
+  /** The last session number per camera. A stream that is started over goes on from there, so the player can tell old from new. */
+  private readonly sessions = new Map<string, number>();
+  /** Windows whose closing is being listened for. */
+  private readonly watched = new WeakSet<WebContents>();
 
   constructor(
     private readonly log: (line: string) => void = () => undefined,
@@ -27,7 +30,7 @@ export class VideoManager {
 
   /** Start (or keep) streaming a camera and deliver frames to `wc`. */
   subscribe(cfg: CameraConfig, wc: WebContents): void {
-    if (!isStreamable(cfg.videoSource)) return;
+    if (!isStreamed(cfg.videoSource)) return;
     let entry = this.entries.get(cfg.id);
     if (entry && (entry.cfg.videoUrl !== cfg.videoUrl || entry.cfg.videoSource !== cfg.videoSource)) {
       this.stop(cfg.id);
@@ -39,7 +42,10 @@ export class VideoManager {
       entry.stream.start();
     }
     entry.subscribers.add(wc);
-    wc.once('destroyed', () => this.unsubscribe(cfg.id, wc));
+    if (!this.watched.has(wc)) {
+      this.watched.add(wc);
+      wc.once('destroyed', () => [...this.entries.keys()].forEach((id) => this.unsubscribe(id, wc)));
+    }
     // Late joiner: replay the current init segment so it can start decoding immediately.
     if (entry.stream.init) {
       this.send(wc, { kind: 'start', id: cfg.id, session: entry.stream.session, codec: entry.stream.codec, init: entry.stream.init });
@@ -57,6 +63,7 @@ export class VideoManager {
     const entry = this.entries.get(id);
     if (!entry) return;
     entry.stream.stop();
+    this.sessions.set(id, entry.stream.session);
     this.entries.delete(id);
   }
 
@@ -64,30 +71,36 @@ export class VideoManager {
     for (const id of [...this.entries.keys()]) this.stop(id);
   }
 
-  /** Config changed (URL / source): restart for the same subscribers. */
-  update(cfg: CameraConfig): void {
+  /** Config changed: restart for the same subscribers, plus the window it was changed in (which had no stream if the source was another kind). */
+  update(cfg: CameraConfig, wc: WebContents): void {
     const entry = this.entries.get(cfg.id);
-    if (!entry) return;
-    const subs = [...entry.subscribers];
+    if (entry && entry.stream.running && entry.cfg.videoUrl === cfg.videoUrl && entry.cfg.videoSource === cfg.videoSource) {
+      entry.cfg = cfg; // a new name or control address does not touch the picture
+      return;
+    }
+    const subs = new Set(entry?.subscribers).add(wc);
+    if (entry) this.broadcast(cfg.id, { kind: 'end', id: cfg.id, session: entry.stream.session, reason: 'the video source was changed' });
     this.stop(cfg.id);
-    for (const wc of subs) this.subscribe(cfg, wc);
+    for (const sub of subs) this.subscribe(cfg, sub);
   }
 
   private createStream(cfg: CameraConfig): VideoStream {
     const stream = new VideoStream(cfg.videoSource, cfg.videoUrl);
+    stream.session = this.sessions.get(cfg.id) ?? 0;
+    const name = () => this.entries.get(cfg.id)?.cfg.name ?? cfg.name;
     stream.on('init', (init: Buffer, codec: string | null) => {
-      this.log(`[${cfg.name}] stream ${stream.session} codec ${codec ?? 'unknown'}`);
+      this.log(`[${name()}] stream ${stream.session} codec ${codec ?? 'unknown'}`);
       this.broadcast(cfg.id, { kind: 'start', id: cfg.id, session: stream.session, codec, init });
     });
     stream.on('segment', (data: Buffer) => {
       this.broadcast(cfg.id, { kind: 'segment', id: cfg.id, session: stream.session, data });
     });
     stream.on('exit', (reason: string) => {
-      this.logError(`[${cfg.name}] stream ${stream.session} ended: ${reason}`);
+      this.logError(`[${name()}] stream ${stream.session} ended: ${reason}`);
       this.broadcast(cfg.id, { kind: 'end', id: cfg.id, session: stream.session, reason });
     });
     stream.on('log', (line: string) => {
-      if (/error|fail|refused|timed out|unauthorized|invalid|not found|denied/i.test(line)) this.logError(`[${cfg.name}] ffmpeg: ${line}`);
+      if (/error|fail|refused|timed out|unauthorized|invalid|not found|denied/i.test(line)) this.logError(`[${name()}] ffmpeg: ${line}`);
     });
     return stream;
   }

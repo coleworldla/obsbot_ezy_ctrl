@@ -1,11 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
+import { localDate } from '../shared/dates';
 import { shutterLabel } from '../shared/exposure';
 import type { Mapping } from '../shared/mapping';
 import type { ShowOperator } from '../shared/show';
 import { presetFocusFrom, type PresetFocus } from '../shared/types';
-import type { AppInfo, CameraConfig, CameraImageState, CameraInput, CameraSet, JogDir, LogLevel, OscStatus, PresetPatch, RecallSpeed, Settings, ZoomDir, Preset } from '../shared/types';
+import type { OscSendArg, AppInfo, CameraConfig, CameraImageState, CameraInput, CameraSet, JogDir, LogLevel, OscStatus, PresetPatch, RecallSpeed, Settings, ZoomDir, Preset } from '../shared/types';
 import type { Updater } from './updater';
 import type { NdiManager } from './ndi/manager';
 import type { CameraManager } from './cameras';
@@ -110,16 +111,16 @@ export function registerIpc({ store, presets, settings, mappings, manager, video
     await manager.connect(cam.id).catch(() => undefined);
     return cam;
   });
-  handle('cameras:update', async (_e, cfg: CameraConfig) => {
+  handle('cameras:update', async (e, cfg: CameraConfig) => {
     const cam = store.update(cfg);
     await manager.reconnect(cam);
-    video.update(cam);
-    ndi.update(cam);
+    video.update(cam, e.sender);
+    ndi.update(cam, e.sender);
     return cam;
   });
   handle('cameras:remove', (_e, id: string) => {
     const cam = store.get(id);
-    manager.disconnect(id);
+    manager.forget(id);
     video.stop(id);
     ndi.stop(id);
     presets.removeForCamera(id);
@@ -233,11 +234,11 @@ export function registerIpc({ store, presets, settings, mappings, manager, video
   };
 
   handle('presets:list', (_e, cameraId?: string) => presets.list(cameraId));
-  handle('presets:save', async (_e, cameraId: string, name: string, thumbnail?: string) => {
+  handle('presets:save', async (_e, cameraId: string, thumbnail?: string) => {
     const cam = manager.get(cameraId);
     const pos = await cam.position();
-    const focus = await presetFocus(cameraId, name);
-    const p = presets.add({ cameraId, name, panDeg: pos.panDeg, tiltDeg: pos.tiltDeg, zoomRatio: pos.zoomRatio, thumbnail, ...(focus !== undefined ? { focus } : {}) });
+    const focus = await presetFocus(cameraId, presets.nextName(cameraId));
+    const p = presets.add({ cameraId, name: presets.nextName(cameraId), panDeg: pos.panDeg, tiltDeg: pos.tiltDeg, zoomRatio: pos.zoomRatio, thumbnail, ...(focus !== undefined ? { focus } : {}) });
     logger.info('preset', `saved "${p.name}" at pan ${p.panDeg} tilt ${p.tiltDeg} zoom ${p.zoomRatio}x${focusText(p.focus)}`, cameraId);
     return p;
   });
@@ -291,10 +292,9 @@ export function registerIpc({ store, presets, settings, mappings, manager, video
   });
   handle('presets:export', async (e, cameraId?: string) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
-    const stamp = new Date().toISOString().slice(0, 10);
     const r = await dialog.showSaveDialog(win!, {
       title: 'Export presets',
-      defaultPath: `ezy-ctrl-presets-${stamp}.json`,
+      defaultPath: `ezy-ctrl-presets-${localDate()}.json`,
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
@@ -338,7 +338,7 @@ export function registerIpc({ store, presets, settings, mappings, manager, video
   });
   handle('mappings:reset', () => mappings.resetToDefaults());
   handle('osc:status', () => oscStatusOf(osc));
-  handle('osc:send', (_e, address: string, args: (number | string | boolean)[]) => {
+  handle('osc:send', (_e, address: string, args: OscSendArg[]) => {
     const s = settings.get().osc;
     if (!s.feedbackEnabled || !s.feedbackHost) return false;
     osc.send(s.feedbackHost, s.feedbackPort, address, args);

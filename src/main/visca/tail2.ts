@@ -118,6 +118,8 @@ export class Tail2 {
   /** Where a shutter / gain run is heading; a newer target redirects a run that is still going. */
   private readonly targets = new Map<StepKey, number>();
   private readonly stepping = new Map<StepKey, Promise<number>>();
+  /** Moves that go on until a stop is sent. */
+  private moving = { pt: false, zoom: false };
   /** Called once per inquiry name the first time it fails (for the log). */
   onUnsupported?: (name: string, error: string) => void;
   private readonly settleMs: number;
@@ -175,8 +177,10 @@ export class Tail2 {
     return this.client.open();
   }
 
+  /** Close the connection; a camera that is panning or zooming is stopped first, since nothing can stop it afterwards. */
   close(): void {
-    this.client.close();
+    this.client.close([...(this.moving.pt ? [cmd.ptStop()] : []), ...(this.moving.zoom ? [cmd.zoomStop()] : [])]);
+    this.moving = { pt: false, zoom: false };
   }
 
   get isOpen(): boolean {
@@ -184,32 +188,43 @@ export class Tail2 {
   }
 
   jog(dir: JogDir, panSpeed: number, tiltSpeed: number): Promise<void> {
+    this.moving.pt = dir !== 'stop';
     return this.client.command(cmd.ptDrive(dir, panSpeed, tiltSpeed));
   }
 
   stop(): Promise<void> {
+    this.moving.pt = false;
     return this.client.command(cmd.ptStop());
   }
 
   home(): Promise<void> {
+    this.moving.pt = false;
     return this.client.command(cmd.home());
   }
 
   moveTo(panDeg: number, tiltDeg: number, panSpeed: number, tiltSpeed: number): Promise<void> {
+    this.moving.pt = false;
     return this.client.command(cmd.ptAbsolute(panDeg, tiltDeg, panSpeed, tiltSpeed));
   }
 
   zoom(dir: ZoomDir, speed = 3): Promise<void> {
+    this.moving.zoom = dir !== 'stop';
     if (dir === 'stop') return this.client.command(cmd.zoomStop());
     return this.client.command(dir === 'tele' ? cmd.zoomTele(speed) : cmd.zoomWide(speed));
   }
 
   zoomTo(ratio: number): Promise<void> {
+    this.moving.zoom = false;
     return this.client.command(cmd.zoomDirect(ratio));
   }
 
   focusOnePush(): Promise<void> {
     return this.client.command(cmd.focusOnePush());
+  }
+
+  /** Stop whatever is still moving (the window that would have sent the stop is gone). */
+  async halt(): Promise<void> {
+    await Promise.all([this.moving.pt ? this.stop() : null, this.moving.zoom ? this.zoom('stop') : null]);
   }
 
   /** Focus mode, and the position when on Manual (OBSBOT: 0-100; reported only on Manual). */
@@ -255,6 +270,7 @@ export class Tail2 {
   }
 
   presetRecall(n: number): Promise<void> {
+    this.moving = { pt: false, zoom: false };
     return this.client.command(cmd.presetRecall(n));
   }
 

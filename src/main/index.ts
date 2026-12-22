@@ -113,7 +113,10 @@ function createWindow(settings: SettingsStore): BrowserWindow {
     void shell.openExternal(url);
     return { action: 'deny' };
   });
-  w.webContents.on('render-process-gone', (_e, details) => logger.error('app', `renderer gone: ${details.reason}`));
+  w.webContents.on('render-process-gone', (_e, details) => {
+    logger.error('app', `renderer gone: ${details.reason}`);
+    manager?.halt(); // a jog that was held can no longer be let go
+  });
   if (saved?.maximized && !testW) w.maximize();
 
   // Below the size the layout is drawn for, the whole interface zooms out evenly instead of getting cut off.
@@ -273,6 +276,7 @@ async function shutdown(): Promise<void> {
   manager?.stopAll();
   video?.stopAll();
   osc?.close();
+  await sleep(50); // lets the last stop to a camera that was still moving leave the computer
   // NDI receivers must be destroyed before the process exits, otherwise the runtime hangs on unload.
   await ndi?.stopAll();
 }

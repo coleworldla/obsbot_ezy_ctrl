@@ -23,8 +23,8 @@ export class CameraManager {
   private readonly failures = new Map<string, number>();
   private readonly stateWarned = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
-  private polling = false;
-  private pollCount = 0;
+  /** Per connection: is a poll still waiting for its answer, and how many there have been. */
+  private readonly polls = new WeakMap<Tail2, { busy: boolean; count: number }>();
 
   constructor(
     private readonly store: CameraStore,
@@ -33,7 +33,12 @@ export class CameraManager {
 
   startPolling(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.pollAll(), POLL_MS);
+    this.timer = setInterval(() => this.pollAll(), POLL_MS);
+  }
+
+  /** Stop every camera that is still panning or zooming. */
+  halt(): void {
+    for (const cam of this.cams.values()) if (cam.isOpen) void cam.halt().catch(() => undefined);
   }
 
   stopAll(): void {
@@ -120,8 +125,12 @@ export class CameraManager {
   private async probe(id: string, cam: Tail2, withState = true): Promise<CameraStatus> {
     const t0 = Date.now();
     const prev = this.status.get(id);
+    // Removed or reconnected while it was being asked: what comes back is about a connection that is gone.
+    const gone = () => this.cams.get(id) !== cam;
+    const closed = (): CameraStatus => this.status.get(id) ?? { id, connected: false, updatedAt: Date.now() };
     try {
       const position = await cam.position();
+      if (gone()) return closed();
       const latencyMs = Date.now() - t0;
       this.failures.set(id, 0);
       if (!prev?.connected) logger.info('visca', `${this.label(id)}: online, ${latencyMs} ms round trip`, id);
@@ -130,14 +139,16 @@ export class CameraManager {
         try {
           state = await cam.liveState(prev?.state);
         } catch (e) {
-          if (!this.stateWarned.has(id)) {
+          if (!gone() && !this.stateWarned.has(id)) {
             this.stateWarned.add(id);
             logger.warn('visca', `${this.label(id)}: state inquiry failed (${errMsg(e)})`, id);
           }
         }
       }
+      if (gone()) return closed();
       return this.push({ id, connected: true, latencyMs, position, state, updatedAt: Date.now() });
     } catch (e) {
+      if (gone()) return closed();
       const n = (this.failures.get(id) ?? 0) + 1;
       this.failures.set(id, n);
       const connected = n < FAILS_BEFORE_OFFLINE && (prev?.connected ?? false);
@@ -165,15 +176,19 @@ export class CameraManager {
     return this.probe(id, this.get(id), true);
   }
 
-  private async pollAll(): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
-    this.pollCount += 1;
-    const withState = this.pollCount % STATE_EVERY_POLLS === 0;
-    try {
-      await Promise.all([...this.cams.entries()].map(([id, cam]) => (cam.isOpen ? this.probe(id, cam, withState) : null)));
-    } finally {
-      this.polling = false;
+  /** Each camera at its own pace: one that does not answer (1.5 s a try) must not hold up the others. */
+  private pollAll(): void {
+    for (const [id, cam] of this.cams) {
+      const p = this.polls.get(cam) ?? { busy: false, count: 0 };
+      this.polls.set(cam, p);
+      if (p.busy || !cam.isOpen) continue;
+      p.busy = true;
+      p.count += 1;
+      void this.probe(id, cam, p.count % STATE_EVERY_POLLS === 0)
+        .catch(() => undefined)
+        .finally(() => {
+          p.busy = false;
+        });
     }
   }
 

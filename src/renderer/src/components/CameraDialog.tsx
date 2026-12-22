@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_VISCA_PORT, defaultVideoUrl, type CameraConfig, type CameraKind, type NdiSource, type NdiStatus, type TestResult, type VideoSource } from '../../../shared/types';
 import { listVideoInputs, type VideoInput } from '../video/webcam';
+import { savedVideoUrl, startAddress } from './camera-form';
 
 interface Props {
   /** When set, the dialog edits this camera instead of adding a new one. */
@@ -54,8 +55,8 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
   const [host, setHost] = useState(existing?.host ?? '');
   const [port, setPort] = useState(String(existing?.viscaPort ?? DEFAULT_VISCA_PORT));
   const [source, setSource] = useState<VideoSource>(existing?.videoSource ?? 'rtsp');
-  const [videoUrl, setVideoUrl] = useState(existing?.videoUrl ?? '');
-  const [urlTouched, setUrlTouched] = useState(() => !!existing && existing.videoUrl !== defaultVideoUrl(existing.videoSource, existing.host, existing.kind));
+  const [videoUrl, setVideoUrl] = useState(() => startAddress(existing, source).videoUrl);
+  const [urlTouched, setUrlTouched] = useState(() => startAddress(existing, source).touched);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
   const [saving, setSaving] = useState(false);
@@ -70,10 +71,13 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
   const trimmedHost = host.trim();
   const hostGiven = trimmedHost !== '';
 
+  const ndiSearch = useRef(0);
   const refreshNdi = async (extraIp?: string) => {
+    const search = ++ndiSearch.current;
     setNdiSources(null);
     if (extraIp) setQueriedIp(extraIp);
     const [status, list] = await Promise.all([window.ezy.ndi.status(), window.ezy.ndi.sources(extraIp)]);
+    if (search !== ndiSearch.current) return; // a newer search is on its way
     setNdiStatus(status);
     setNdiSources(list);
   };
@@ -98,10 +102,8 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
     void listVideoInputs().then((list) => {
       if (cancelled) return;
       setDevices(list);
-      if (list.length && !list.some((d) => d.deviceId === videoUrl)) {
-        setVideoUrl(list[0].deviceId);
-        setUrlTouched(true);
-      }
+      // Only for a camera that has no device yet: one that is unplugged right now stays the camera's device.
+      if (list.length) setVideoUrl((v) => v || list[0].deviceId);
     });
     return () => {
       cancelled = true;
@@ -148,7 +150,7 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
         viscaPort: monitor ? DEFAULT_VISCA_PORT : portNum,
         videoSource: source,
         // For NDI the "URL" is the source name ('' = pick by IP); for Webcam it is the device id.
-        videoUrl: urlTouched ? videoUrl.trim() : defaultVideoUrl(source, h, kind),
+        videoUrl: savedVideoUrl(source, { videoUrl, touched: urlTouched }, h, kind),
         kind,
       };
       const cam = existing ? await window.ezy.cameras.update({ ...existing, ...cfg }) : await window.ezy.cameras.add(cfg);
@@ -161,8 +163,11 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
   };
 
   const pickSource = (s: VideoSource) => {
+    if (s === source) return;
+    const a = startAddress(existing, s);
     setSource(s);
-    setUrlTouched(false);
+    setVideoUrl(a.videoUrl);
+    setUrlTouched(a.touched);
   };
 
   const pickKind = (k: CameraKind) => {
@@ -170,8 +175,7 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
     setKind(k);
     setKindNote(null);
     setResult(null);
-    setUrlTouched(false);
-    if (!editing) setSource(k === 'monitor' ? 'ndi' : 'rtsp');
+    if (!editing) pickSource(k === 'monitor' ? 'ndi' : 'rtsp');
   };
 
   const title = editing ? (monitor ? 'Edit video source' : 'Edit camera') : monitor ? 'Add video source' : 'Add camera';
@@ -249,6 +253,12 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
                 }}
               >
                 <option value="">{hostGiven ? `Auto — the NDI source at ${trimmedHost}` : monitor ? 'Choose an NDI source…' : 'Auto — the NDI source at this IP'}</option>
+                {urlTouched && videoUrl && !ndiSources?.some((s) => s.name === videoUrl) && (
+                  <option value={videoUrl}>
+                    {videoUrl}
+                    {ndiSources ? ' (not found on the network now)' : ''}
+                  </option>
+                )}
                 {ndiSources?.map((s) => (
                   <option key={s.name} value={s.name}>
                     {s.name}
@@ -305,7 +315,8 @@ export function CameraDialog({ existing, onClose, onSaved }: Props) {
               disabled={!devices || devices.length === 0}
             >
               {devices === null && <option value="">Looking for video devices…</option>}
-              {devices?.length === 0 && <option value="">No video devices found</option>}
+              {devices?.length === 0 && !videoUrl && <option value="">No video devices found</option>}
+              {devices && videoUrl && !devices.some((d) => d.deviceId === videoUrl) && <option value={videoUrl}>The saved device (not connected now)</option>}
               {devices?.map((d) => (
                 <option key={d.deviceId} value={d.deviceId}>
                   {d.label}

@@ -46,6 +46,9 @@ export function Rack({ cameras, status, selectedId, tally, onSelect, onTally, on
               e.preventDefault();
               setMenu({ x: e.clientX, y: e.clientY, cam: c });
             }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id);
+            }}
             role="button"
             tabIndex={0}
           >

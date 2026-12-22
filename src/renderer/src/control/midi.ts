@@ -19,6 +19,9 @@ export class MidiManager {
   private disabled = new Set<string>();
   private readonly msgHandlers = new Set<(m: MidiInput) => void>();
   private readonly devHandlers = new Set<(d: MidiDeviceInfo[]) => void>();
+  private readonly lostHandlers = new Set<(name: string) => void>();
+  /** Devices heard from now: plugged in and switched on. */
+  private live = new Set<string>();
 
   async init(disabledNames: string[]): Promise<void> {
     this.disabled = new Set(disabledNames);
@@ -70,6 +73,12 @@ export class MidiManager {
     return () => this.devHandlers.delete(cb);
   }
 
+  /** A device was unplugged or switched off: the release of a button held on it will never arrive. */
+  onLost(cb: (name: string) => void): () => void {
+    this.lostHandlers.add(cb);
+    return () => this.lostHandlers.delete(cb);
+  }
+
   private attachAll(): void {
     if (!this.access) return;
     for (const input of this.access.inputs.values()) {
@@ -96,5 +105,9 @@ export class MidiManager {
   private notifyDevices(): void {
     const list = this.devices();
     for (const h of this.devHandlers) h(list);
+    const live = new Set(list.filter((d) => d.connected && d.enabled).map((d) => d.name));
+    const lost = [...this.live].filter((name) => !live.has(name));
+    this.live = live;
+    for (const name of lost) for (const h of this.lostHandlers) h(name);
   }
 }

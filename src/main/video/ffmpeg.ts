@@ -24,6 +24,9 @@ export function ffmpegPath(): string {
 
 export const DEMO_SOURCE = 'demo';
 
+/** An RTSP camera that says nothing for this long has hung or gone; the stream ends and is tried again. */
+const RTSP_TIMEOUT_US = 10_000_000;
+
 /** ffmpeg arguments that turn a source into a low-latency fragmented MP4 stream on stdout. */
 export function ffmpegArgs(source: VideoSource, url: string): string[] {
   const common = ['-hide_banner', '-loglevel', 'warning', '-nostats', '-nostdin'];
@@ -40,13 +43,9 @@ export function ffmpegArgs(source: VideoSource, url: string): string[] {
   }
 
   const input: string[] = ['-fflags', 'nobuffer', '-flags', 'low_delay', '-analyzeduration', '1000000', '-probesize', '1000000'];
-  if (source === 'rtsp') input.push('-rtsp_transport', 'tcp');
+  if (source === 'rtsp') input.push('-rtsp_transport', 'tcp', '-timeout', String(RTSP_TIMEOUT_US));
   input.push('-i', url);
   return [...common, ...input, '-c:v', 'copy', ...out];
-}
-
-export function isStreamable(source: VideoSource): boolean {
-  return source === 'rtsp' || source === 'srt' || source === 'demo';
 }
 
 export function basename(p: string): string {

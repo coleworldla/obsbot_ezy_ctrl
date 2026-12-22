@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { defaultMappings, isMapping, type KeyTrigger, type Mapping } from '../../shared/mapping';
+import { readJsonFile, writeFileAtomic } from './json-file';
 
 /** Mapping file format. 2 = the Save show / Open show keys exist. */
 const VERSION = 2;
@@ -69,18 +68,12 @@ export class MappingStore {
   }
 
   private read(): FileShape | null {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<FileShape>;
-      if (!Array.isArray(parsed.mappings)) return null;
-      return { version: typeof parsed.version === 'number' ? parsed.version : 1, mappings: parsed.mappings.filter(isMapping) };
-    } catch {
-      return null;
-    }
+    const data = readJsonFile<FileShape>(this.file, (d) => Array.isArray(d.mappings));
+    return data && { version: typeof data.version === 'number' ? data.version : 1, mappings: (data.mappings ?? []).filter(isMapping) };
   }
 
   private write(): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const data: FileShape = { version: VERSION, mappings: this.mappings };
-    fs.writeFileSync(this.file, JSON.stringify(data, null, 2));
+    writeFileAtomic(this.file, JSON.stringify(data, null, 2));
   }
 }

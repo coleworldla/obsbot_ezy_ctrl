@@ -28,7 +28,7 @@ export function LogPanel({ entries, cameraNames, onClear, onClose }: Props) {
 
   useEffect(() => {
     if (stick.current && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-  }, [shown.length]);
+  }, [shown.length, shown[shown.length - 1]?.id]); // the newest entry too: the list stops growing at its limit
 
   const counts = entries.reduce(
     (acc, e) => {

@@ -3,7 +3,7 @@
  * the PAN / TILT SPD sliders); letting go stops. It also shows jogs from the keys, MIDI and OSC (via jogBus).
  */
 import { useEffect, useRef, useState } from 'react';
-import { driveToStick, stickFromOffset, stickToDrive, type Drive, type StickPos } from '../../../shared/joystick';
+import { driveToStick, StickDrag, stickFromOffset, stickToDrive, type StickPos } from '../../../shared/joystick';
 import type { JogDir } from '../../../shared/types';
 import type { Speed } from '../control/executor';
 import { jogBus } from '../control/jog';
@@ -18,8 +18,6 @@ interface Props {
 
 /** Knob travel from the centre, in px (ring 76 px, knob 28 px). */
 const TRAVEL = 24;
-/** Drag moves reach the camera at most this often; stop always goes at once. */
-const SEND_MS = 60;
 /** The keys around the ring, placed on an ellipse that clears it. */
 const KEYS: { dir: JogDir; key: string; x: number; y: number }[] = [
   { dir: 'up', key: 'W', x: 0, y: -1 },
@@ -34,56 +32,51 @@ const KEYS: { dir: JogDir; key: string; x: number; y: number }[] = [
 const KEY_RX = 58;
 const KEY_RY = 48;
 
-const same = (a: Drive | null, b: Drive) => !!a && a.dir === b.dir && a.pan === b.pan && a.tilt === b.tilt;
-
 export function Joystick({ cameraId, online, speed, onManual }: Props) {
   const [pos, setPos] = useState<StickPos>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const ringRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef(false);
   const speedRef = useRef(speed);
   speedRef.current = speed;
-  // Starts as "stopped", so grabbing the knob in the middle sends nothing.
-  const sent = useRef<{ drive: Drive | null; at: number; timer: number | null }>({ drive: { dir: 'stop', pan: 1, tilt: 1 }, at: 0, timer: null });
+  const manualRef = useRef(onManual);
+  manualRef.current = onManual;
+  const [drag] = useState(
+    () =>
+      new StickDrag((id, d) => {
+        if (d.dir !== 'stop') manualRef.current();
+        void jogBus.drive(id, d.dir, d.pan, d.tilt).catch(() => undefined);
+      }),
+  );
 
   // Show jogs from the keys, MIDI and OSC; a drag in progress shows the pointer instead.
   useEffect(() => {
     setPos({ x: 0, y: 0 });
     return jogBus.onDrive((id, d) => {
-      if (id === cameraId && !dragRef.current) setPos(driveToStick(d.dir, d.pan, d.tilt, speedRef.current));
+      if (id === cameraId && !drag.active) setPos(driveToStick(d.dir, d.pan, d.tilt, speedRef.current));
     });
-  }, [cameraId]);
+  }, [cameraId, drag]);
 
-  const send = (d: Drive) => {
-    const s = sent.current;
-    if (s.timer !== null) window.clearTimeout(s.timer);
-    s.timer = null;
-    if (same(s.drive, d)) return;
-    const go = () => {
-      s.drive = d;
-      s.at = Date.now();
-      s.timer = null;
-      if (d.dir !== 'stop') onManual();
-      void jogBus.drive(cameraId, d.dir, d.pan, d.tilt).catch(() => undefined);
-    };
-    const wait = SEND_MS - (Date.now() - s.at);
-    if (d.dir === 'stop' || wait <= 0) go();
-    else s.timer = window.setTimeout(go, wait);
-  };
+  // Another camera came on stage, or the stage closed, in the middle of a drag: stop the camera it was moving.
+  useEffect(
+    () => () => {
+      drag.end();
+      setDragging(false);
+    },
+    [cameraId, drag],
+  );
 
   const moveTo = (e: React.PointerEvent) => {
     const r = ringRef.current!.getBoundingClientRect();
     const p = stickFromOffset(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), TRAVEL);
     setPos(p);
-    send(stickToDrive(p.x, p.y, speedRef.current));
+    drag.move(stickToDrive(p.x, p.y, speedRef.current));
   };
 
   const release = () => {
-    if (!dragRef.current) return;
-    dragRef.current = false;
+    if (!drag.active) return;
+    drag.end();
     setDragging(false);
     setPos({ x: 0, y: 0 });
-    send({ dir: 'stop', pan: 1, tilt: 1 });
   };
 
   const active = stickToDrive(pos.x, pos.y, speed).dir;
@@ -106,11 +99,11 @@ export function Joystick({ cameraId, online, speed, onManual }: Props) {
           } catch {
             /* a pointer that cannot be captured still drags inside the ring */
           }
-          dragRef.current = true;
+          drag.start(cameraId);
           setDragging(true);
           moveTo(e);
         }}
-        onPointerMove={(e) => dragRef.current && moveTo(e)}
+        onPointerMove={(e) => drag.active && moveTo(e)}
         onPointerUp={release}
         onPointerCancel={release}
         onLostPointerCapture={release}

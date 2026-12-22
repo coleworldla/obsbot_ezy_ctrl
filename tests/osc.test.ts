@@ -66,3 +66,63 @@ describe('OscServer', () => {
     expect(m.args).toEqual([1]);
   });
 });
+
+describe('OscServer on a port', () => {
+  const free = async () => {
+    const s = dgram.createSocket('udp4');
+    await new Promise<void>((res) => s.bind(0, '0.0.0.0', res));
+    const { port } = s.address();
+    await new Promise<void>((res) => s.close(() => res()));
+    return port;
+  };
+  const isFree = (port: number) =>
+    new Promise<boolean>((res) => {
+      const s = dgram.createSocket('udp4');
+      s.once('error', () => (s.close(), res(false)));
+      s.bind(port, '0.0.0.0', () => s.close(() => res(true)));
+    });
+
+  it('settings changed twice in a row leave one listener, on the last port, and stop() frees it', async () => {
+    const [a, b] = [await free(), await free()];
+    const server = new OscServer();
+    await Promise.all([server.start(a), server.start(b), server.start(b)]);
+    expect([server.listening, server.port]).toEqual([true, b]);
+    expect(await isFree(a)).toBe(true);
+    server.close();
+    expect(await isFree(b)).toBe(true);
+  });
+
+  it('switched off while still starting stays off', async () => {
+    const port = await free();
+    const server = new OscServer();
+    const starting = server.start(port);
+    server.stop();
+    await starting;
+    expect(server.listening).toBe(false);
+    expect(await isFree(port)).toBe(true);
+  });
+
+  it('says so when another program has the port open too: that one may get the messages', async () => {
+    const port = await free();
+    const other = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    await new Promise<void>((res) => other.bind(port, '0.0.0.0', res));
+    const server = new OscServer();
+    const errors: string[] = [];
+    server.on('error', (e: Error) => errors.push(e.message));
+    await server.start(port).catch(() => undefined);
+    expect(errors.join()).toContain('another program');
+    server.close();
+    other.close();
+  });
+
+  it('a port that cannot be opened reports why, and a good one afterwards clears it', async () => {
+    const server = new OscServer();
+    server.on('error', () => undefined);
+    await expect(server.start(70000)).rejects.toThrow();
+    expect(server.listening).toBe(false);
+    expect(server.lastError).toBeTruthy();
+    await server.start(await free());
+    expect([server.listening, server.lastError]).toEqual([true, null]);
+    server.close();
+  });
+});

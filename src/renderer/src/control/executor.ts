@@ -77,6 +77,7 @@ function dirFrom(px: number, ty: number): JogDir {
   return px > 0 ? 'downright' : 'downleft';
 }
 
+/** One camera's joystick axes: where they stand, and the last move the camera was sent for them. */
 interface Axis {
   pan: number;
   tilt: number;
@@ -84,9 +85,17 @@ interface Axis {
   ps: number;
   ts: number;
 }
+const centred = (): Axis => ({ pan: 0, tilt: 0, dir: 'stop', ps: 1, ts: 1 });
+
+/** One button as the mappings address it: the same action on "selected" and on a fixed camera are two buttons. */
+const holdKey = (inv: Invocation) => `${inv.actionId}|${inv.cameraName ? `name ${inv.cameraName}` : (inv.camera ?? 'selected')}`;
 
 export class ActionExecutor {
+  /** Held jog / zoom buttons and the camera each one started moving. The stage can change before the button is let go. */
+  private readonly held = new Map<string, { id: string; actionId: string }>();
   private readonly axes = new Map<string, Axis>();
+  /** The camera the axes of "the selected camera" are on now. */
+  private selectedAxis: string | null = null;
   private readonly zoomTimers = new Map<string, number>();
   private readonly zoomPending = new Map<string, number>();
   private readonly exposureTimers = new Map<string, number>();
@@ -137,6 +146,8 @@ export class ActionExecutor {
         return;
     }
 
+    if (inv.phase === 'release' && this.releaseHeld(c, inv)) return;
+
     const cam = inv.cameraName ? c.cameras.find((x) => oscSlug(x.name) === inv.cameraName) : inv.camera ? c.cameras[inv.camera - 1] : c.cameras.find((x) => x.id === c.selectedId);
     if (!cam) return;
     const id = cam.id;
@@ -144,6 +155,7 @@ export class ActionExecutor {
 
     if (inv.actionId in DIRS) {
       if (inv.phase === 'value' || !online) return;
+      if (inv.phase === 'press') this.hold(c, inv, id);
       c.clearActive(id);
       fire(jogBus.drive(id, inv.phase === 'press' ? DIRS[inv.actionId] : 'stop', c.speed.pan, c.speed.tilt));
       return;
@@ -166,7 +178,7 @@ export class ActionExecutor {
       case 'ptz.tilt': {
         if (inv.phase !== 'value' || inv.value === undefined) return;
         const v = inv.unit === 'normalized' ? inv.value * 2 - 1 : clamp(inv.value, -1, 1);
-        this.axis(c, id, inv.actionId === 'ptz.pan' ? 'pan' : 'tilt', v, online);
+        this.axis(c, id, inv.actionId === 'ptz.pan' ? 'pan' : 'tilt', v, online, !inv.cameraName && !inv.camera);
         return;
       }
       case 'ptz.speed': {
@@ -204,6 +216,7 @@ export class ActionExecutor {
       case 'zoom.tele':
       case 'zoom.wide':
         if (inv.phase === 'value' || !online) return;
+        if (inv.phase === 'press') this.hold(c, inv, id);
         c.clearActive(id);
         fire(window.ezy.zoom.drive(id, inv.phase === 'press' ? (inv.actionId === 'zoom.tele' ? 'tele' : 'wide') : 'stop', viscaZoomSpeed(c.speed.zoom)));
         return;
@@ -282,24 +295,73 @@ export class ActionExecutor {
     );
   }
 
-  private axis(c: ExecContext, id: string, which: 'pan' | 'tilt', v: number, online: boolean): void {
-    const a = this.axes.get(id) ?? { pan: 0, tilt: 0, dir: 'stop' as JogDir, ps: 1, ts: 1 };
+  /** Remember which camera a held button is moving. */
+  private hold(c: ExecContext, inv: Invocation, id: string): void {
+    const key = holdKey(inv);
+    // Pressed again without a release in between, now for another camera: the first one must not keep moving.
+    if (this.held.has(key) && this.held.get(key)?.id !== id) this.releaseHeld(c, inv);
+    this.held.set(key, { id, actionId: inv.actionId });
+  }
+
+  /**
+   * Stop the camera this button started, whichever is on stage by now. It is sent even when that camera looks
+   * offline: one missed poll must not leave it moving. False when the button was not holding anything.
+   */
+  private releaseHeld(c: ExecContext, inv: Invocation): boolean {
+    const key = holdKey(inv);
+    const h = this.held.get(key);
+    if (!h) return false;
+    this.held.delete(key);
+    this.stop(c, h.id, h.actionId in DIRS ? 'ptz' : 'zoom');
+    return true;
+  }
+
+  private stop(c: ExecContext, id: string, what: 'ptz' | 'zoom'): void {
+    if (!c.cameras.some((x) => x.id === id)) return; // removed meanwhile
+    c.clearActive(id);
+    fire(what === 'ptz' ? jogBus.drive(id, 'stop', 1, 1) : window.ezy.zoom.drive(id, 'stop', viscaZoomSpeed(c.speed.zoom)));
+  }
+
+  /** Stop everything a held button or an axis is moving: the controller went away, so its release will not come. */
+  stopAll(): void {
+    const c = this.ctx();
+    for (const h of this.held.values()) this.stop(c, h.id, h.actionId in DIRS ? 'ptz' : 'zoom');
+    this.held.clear();
+    for (const [id, a] of this.axes) if (a.dir !== 'stop') this.stop(c, id, 'ptz');
+    this.axes.clear();
+  }
+
+  private axis(c: ExecContext, id: string, which: 'pan' | 'tilt', v: number, online: boolean, onSelected: boolean): void {
+    if (onSelected) this.followStage(c, id);
+    const a = this.axes.get(id) ?? centred();
+    this.axes.set(id, a);
     a[which] = v;
     const px = Math.abs(a.pan) < DEAD_ZONE ? 0 : Math.sign(a.pan);
     const ty = Math.abs(a.tilt) < DEAD_ZONE ? 0 : Math.sign(a.tilt);
     const dir = dirFrom(px, ty);
-    const ps = clamp(Math.round(Math.abs(a.pan) * 24), 1, 24);
-    const ts = clamp(Math.round(Math.abs(a.tilt) * 23), 1, 23);
-    if (dir !== a.dir || ps !== a.ps || ts !== a.ts) {
-      a.dir = dir;
-      a.ps = ps;
-      a.ts = ts;
-      if (online) {
-        c.clearActive(id);
-        fire(jogBus.drive(id, dir, ps, ts));
-      }
-    }
-    this.axes.set(id, a);
+    // A centred axis counts as speed 1, so noise inside the dead zone sends nothing.
+    const ps = px ? clamp(Math.round(Math.abs(a.pan) * 24), 1, 24) : 1;
+    const ts = ty ? clamp(Math.round(Math.abs(a.tilt) * 23), 1, 23) : 1;
+    if (dir === a.dir && ps === a.ps && ts === a.ts) return;
+    // Only what was sent is remembered: a move skipped while offline goes out with the next value. A stop always goes.
+    if (!online && dir !== 'stop') return;
+    a.dir = dir;
+    a.ps = ps;
+    a.ts = ts;
+    c.clearActive(id);
+    fire(jogBus.drive(id, dir, ps, ts));
+  }
+
+  /** The stage changed under a joystick on "the selected camera": stop the camera it was moving and take the stick along. */
+  private followStage(c: ExecContext, id: string): void {
+    const from = this.selectedAxis;
+    this.selectedAxis = id;
+    if (from === null || from === id) return;
+    const old = this.axes.get(from);
+    if (!old) return;
+    this.axes.delete(from);
+    this.axes.set(id, { ...(this.axes.get(id) ?? centred()), pan: old.pan, tilt: old.tilt });
+    if (old.dir !== 'stop') this.stop(c, from, 'ptz');
   }
 
   /** Coalesce rapid fader moves into one command every 80 ms. */

@@ -17,6 +17,7 @@ import type {
   NdiStateMessage,
   NdiStatus,
   OscIncomingMessage,
+  OscSendArg,
   OscStatus,
   Position,
   Preset,
@@ -79,7 +80,8 @@ export const api = {
   /** App-side presets: unlimited, recalled with absolute moves. */
   presets: {
     list: (cameraId?: string) => invoke<Preset[]>('presets:list', cameraId),
-    save: (cameraId: string, name: string, thumbnail?: string) => invoke<Preset>('presets:save', cameraId, name, thumbnail),
+    /** Saves where the camera is now, named "Preset <n>". */
+    save: (cameraId: string, thumbnail?: string) => invoke<Preset>('presets:save', cameraId, thumbnail),
     recall: (id: string, speed: RecallSpeed) => invoke<void>('presets:recall', id, speed),
     update: (id: string, patch: PresetPatch) => invoke<Preset>('presets:update', id, patch),
     updatePosition: (id: string) => invoke<Preset>('presets:updatePosition', id),
@@ -120,7 +122,7 @@ export const api = {
   osc: {
     status: () => invoke<OscStatus>('osc:status'),
     /** Sends to the configured feedback target; resolves false when feedback is off. */
-    send: (address: string, args: (number | string | boolean)[]) => invoke<boolean>('osc:send', address, args),
+    send: (address: string, args: OscSendArg[]) => invoke<boolean>('osc:send', address, args),
     onMessage: (cb: (m: OscIncomingMessage) => void) => on<OscIncomingMessage>('osc:message', cb),
     onStatus: (cb: (s: OscStatus) => void) => on<OscStatus>('osc:status', cb),
   },

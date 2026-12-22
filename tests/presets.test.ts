@@ -73,3 +73,21 @@ describe('PresetStore', () => {
     expect(s.list()).toEqual([]);
   });
 });
+
+describe('names for presets saved without one', () => {
+  it('counts on from the presets there are, and never repeats a name after a deletion', () => {
+    const s = new PresetStore(file);
+    const save = () => s.add(input('cam1', s.nextName('cam1')));
+    const [first] = [save(), save(), save()];
+    expect(s.list('cam1').map((p) => p.name)).toEqual(['Preset 1', 'Preset 2', 'Preset 3']);
+    s.remove(first.id);
+    expect(save().name).toBe('Preset 4');
+    expect(s.nextName('cam2')).toBe('Preset 1');
+  });
+
+  it('a renamed preset that would answer to the same OSC address counts as taken', () => {
+    const s = new PresetStore(file);
+    s.add(input('cam1', 'preset-2'));
+    expect(s.nextName('cam1')).toBe('Preset 3');
+  });
+});

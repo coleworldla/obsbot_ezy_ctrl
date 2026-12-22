@@ -72,7 +72,8 @@ export class VideoPlayer {
         this.pump();
         break;
       case 'end':
-        if (ev.session !== this.session) return;
+        // Also a session that ended before its first picture: the reason is what tells why there is none.
+        if (ev.session < this.session) return;
         this.setState('reconnecting', ev.reason);
         break;
     }
