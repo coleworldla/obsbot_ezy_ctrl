@@ -2,6 +2,34 @@
 
 All notable changes to EZY CTRL. Each version here has a matching GitHub Release with the Windows installer attached.
 
+## [0.8.22] - 2026-12-21
+
+A check of the whole app for bugs. Every bug that could be confirmed is fixed.
+
+### Fixed
+- **Cameras stop when you let go.** A held key, zoom button, joystick drag or MIDI control now always stops the camera it started. Before, that camera could keep moving if you meanwhile switched cameras, clicked into a text field, left the window or unplugged the controller. Closing the app or opening a show also stops cameras that are still moving.
+- **Settings survive a crash.** Cameras, settings and mappings are now saved in one go, as presets and shows already were, so a crash or power cut while saving leaves the old file whole. A file that cannot be read is kept as a copy (`cameras unreadable <date>.json`, in the settings folder) instead of being overwritten.
+- **Camera control.** A late reply from a camera no longer counts as the answer to a newer command, and a slow camera no longer piles up requests.
+- **Pictures.**
+  - The picture starts right after you change a camera's video source, and renaming a camera no longer restarts it.
+  - NDI starts again by itself after an error, and the full-quality option (`bandwidth=high`) works.
+  - An RTSP camera that accepts the connection but sends nothing is tried again after 10 s, instead of being waited for forever.
+  - A webcam that is unplugged says so instead of leaving its last picture standing, and comes back when it is plugged in again.
+- **OSC.**
+  - Letting go of an `/app/...` or `/cam/select/<i>` button no longer triggers it a second time.
+  - Changing the port quickly no longer leaves the old one open.
+  - The Log warns when another program on the computer has the same port open, because that program may get the messages instead.
+  - Turning feedback on sends the current tally and online state.
+- **Edit camera** keeps the saved webcam, NDI source or address when you look at another source and come back, or when the device is not connected at that moment.
+- New presets no longer reuse a name after one was deleted.
+- The Log button keeps counting new problems when the log is full (2000 lines).
+- A failed update check shows a readable reason, and no longer hides an update that is ready to install.
+- Suggested file names use your own date, not the UTC one.
+- Enter on a selected rack card puts that camera on stage.
+
+### Changed
+- **`/cam/<i>/position` feedback is always sent as decimal numbers (floats).** Whole numbers used to go out as integers, so the type changed from message to message. Check a Companion or TouchOSC layout that reads it.
+
 ## [0.8.21] - 2026-12-08
 
 ### Fixed
