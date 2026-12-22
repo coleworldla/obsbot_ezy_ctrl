@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { createJogBus, driveToStick, stickFromOffset, stickToDrive } from '../src/shared/joystick';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createJogBus, driveToStick, StickDrag, stickFromOffset, stickToDrive } from '../src/shared/joystick';
 
 const MAX = { pan: 12, tilt: 10 };
 
@@ -79,5 +79,52 @@ describe('jog bus', () => {
       ['cam-a', 'stop', 12, 10],
     ]);
     expect(seen).toEqual([['cam-a', { dir: 'up', pan: 12, tilt: 10 }]]);
+  });
+});
+
+describe('a drag of the on-screen joystick', () => {
+  beforeEach(() => void vi.useFakeTimers({ now: 100_000 }));
+  afterEach(() => void vi.useRealTimers());
+
+  const drag = () => {
+    const sent: string[] = [];
+    return { sent, stick: new StickDrag((id, d) => sent.push(`${id} ${d.dir} ${d.pan}`)) };
+  };
+
+  it('grabbing the knob in the middle and letting go sends nothing', () => {
+    const { sent, stick } = drag();
+    stick.start('a');
+    stick.move(stickToDrive(0, 0, MAX));
+    stick.end();
+    expect(sent).toEqual([]);
+  });
+
+  it('stops the camera it started on, and moves no camera after that', () => {
+    const { sent, stick } = drag();
+    stick.start('a');
+    stick.move(stickToDrive(1, 0, MAX));
+    stick.end(); // another camera came on stage
+    stick.move(stickToDrive(1, 0, MAX)); // the pointer is still down
+    stick.end();
+    expect(sent).toEqual(['a right 12', 'a stop 1']);
+  });
+
+  it('a move still waiting for its turn never follows the stop', () => {
+    const { sent, stick } = drag();
+    stick.start('a');
+    stick.move(stickToDrive(1, 0, MAX));
+    stick.move(stickToDrive(0.5, 0, MAX));
+    stick.end();
+    vi.advanceTimersByTime(500);
+    expect(sent).toEqual(['a right 12', 'a stop 1']);
+  });
+
+  it('sends the newest position at most every 60 ms', () => {
+    const { sent, stick } = drag();
+    stick.start('a');
+    for (const x of [1, 0.9, 0.8, 0.5]) stick.move(stickToDrive(x, 0, MAX));
+    expect(sent).toEqual(['a right 12']);
+    vi.advanceTimersByTime(60);
+    expect(sent).toEqual(['a right 12', 'a right 6']);
   });
 });

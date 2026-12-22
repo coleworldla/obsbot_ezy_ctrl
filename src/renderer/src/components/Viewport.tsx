@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CameraConfig, NdiStateMessage } from '../../../shared/types';
+import { isStreamed, type CameraConfig, type NdiStateMessage } from '../../../shared/types';
 import { onNdiFrame, onNdiState, paintFrame } from '../video/ndi';
 import { getPlayer, registerExternalVideo, type PlayerStats } from '../video/player';
-import { openWebcam } from '../video/webcam';
+import { watchWebcam } from '../video/webcam';
 
 /** Canvas painted from NDI frames delivered by the main process. */
 function NdiView({ camera, mini }: Props) {
@@ -59,8 +59,6 @@ interface Props {
   mini?: boolean;
 }
 
-const STREAMABLE = new Set(['rtsp', 'srt', 'demo']);
-
 /** getUserMedia-backed picture for the Webcam source. */
 function WebcamView({ camera, mini }: Props) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -70,31 +68,27 @@ function WebcamView({ camera, mini }: Props) {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    let stream: MediaStream | null = null;
-    let cancelled = false;
     setError(null);
-    openWebcam(camera.videoUrl)
-      .then((s) => {
-        if (cancelled) {
-          s.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        stream = s;
+    const stop = watchWebcam(camera.videoUrl, {
+      picture: (s) => {
+        setError(null);
         el.srcObject = s;
         void el.play().catch(() => undefined);
         if (!mini) registerExternalVideo(camera.id, el);
         const track = s.getVideoTracks()[0];
         const st = track?.getSettings();
         if (st?.width && st.height) setSize(`${st.width}×${st.height}${st.frameRate ? ` · ${Math.round(st.frameRate)} fps` : ''}`);
-      })
-      .catch((e: unknown) => {
+      },
+      lost: (e, first) => {
+        el.srcObject = null;
+        if (!mini) registerExternalVideo(camera.id, null);
         const name = (e as DOMException)?.name ?? '';
-        setError(name === 'NotFoundError' || name === 'OverconstrainedError' ? 'device not found — pick it again under Edit' : name === 'NotReadableError' ? 'device busy (in use by another app)' : name === 'NotAllowedError' ? 'camera access denied' : (e instanceof Error ? e.message : String(e)));
-        void window.ezy?.log.report('warn', `webcam source for ${camera.name}: ${String((e as Error)?.message ?? e)}`);
-      });
+        setError(name === 'NotFoundError' || name === 'OverconstrainedError' ? 'device not connected: plug it in, or pick another under Edit' : name === 'NotReadableError' ? 'device busy (in use by another app)' : name === 'NotAllowedError' ? 'camera access denied' : (e instanceof Error ? e.message : String(e)));
+        if (first && !mini) void window.ezy?.log.report('warn', `webcam source for ${camera.name}: ${String((e as Error)?.message || name || e)}`);
+      },
+    });
     return () => {
-      cancelled = true;
-      stream?.getTracks().forEach((t) => t.stop());
+      stop();
       el.srcObject = null;
       if (!mini) registerExternalVideo(camera.id, null);
     };
@@ -113,7 +107,7 @@ function WebcamView({ camera, mini }: Props) {
 export function Viewport({ camera, mini = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [stats, setStats] = useState<PlayerStats | null>(null);
-  const streamable = STREAMABLE.has(camera.videoSource);
+  const streamable = isStreamed(camera.videoSource);
 
   useEffect(() => {
     if (!streamable) return;
@@ -128,8 +122,9 @@ export function Viewport({ camera, mini = false }: Props) {
     };
   }, [camera.id, streamable]);
 
-  if (camera.videoSource === 'webcam') return <WebcamView camera={camera} mini={mini} />;
-  if (camera.videoSource === 'ndi') return <NdiView camera={camera} mini={mini} />;
+  // Keyed by camera: another camera on stage starts with an empty picture, never the last one's frozen frame.
+  if (camera.videoSource === 'webcam') return <WebcamView key={camera.id} camera={camera} mini={mini} />;
+  if (camera.videoSource === 'ndi') return <NdiView key={camera.id} camera={camera} mini={mini} />;
 
   if (camera.videoSource === 'webui') {
     return (

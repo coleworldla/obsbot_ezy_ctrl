@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { ffmpegArgs, ffmpegPath } from '../src/main/video/ffmpeg';
 import { VideoStream } from '../src/main/video/stream';
@@ -52,4 +53,31 @@ describe.skipIf(!ffmpeg || !fs.existsSync(ffmpeg))('VideoStream with the bundled
     expect(got.codec).toMatch(/^avc1\.[0-9A-F]{6}$/);
     expect(got.segments).toBeGreaterThan(10);
   }, 30000);
+});
+
+describe.skipIf(!ffmpeg || !fs.existsSync(ffmpeg))('an RTSP camera that stops talking', () => {
+  it('ends the stream, so it is tried again, instead of waiting for ever', async () => {
+    const sockets: net.Socket[] = [];
+    const server = net.createServer((c) => {
+      c.on('error', () => undefined);
+      sockets.push(c); // takes the connection and never answers, like a camera that has hung
+    });
+    await new Promise<void>((res) => server.listen(0, '127.0.0.1', res));
+    const stream = new VideoStream('rtsp', `rtsp://127.0.0.1:${(server.address() as net.AddressInfo).port}/live`, { autoRestart: false });
+    try {
+      const reason = await new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('still waiting after 14 s')), 14000);
+        stream.on('exit', (why: string) => {
+          clearTimeout(timer);
+          resolve(why);
+        });
+        stream.start();
+      });
+      expect(reason).toBeTruthy();
+    } finally {
+      stream.stop();
+      sockets.forEach((c) => c.destroy());
+      server.close();
+    }
+  }, 20000);
 });

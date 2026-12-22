@@ -1,6 +1,9 @@
 /** 'webcam' = any system video device (Tail 2 over USB in UVC mode, or an NDI source via NDI Tools Webcam Input); videoUrl holds the deviceId. */
 export type VideoSource = 'rtsp' | 'ndi' | 'srt' | 'webui' | 'demo' | 'webcam';
 
+/** Sources that ffmpeg turns into a stream for the app's own player; the others bring their own picture. */
+export const isStreamed = (source: VideoSource): boolean => source === 'rtsp' || source === 'srt' || source === 'demo';
+
 /** Messages from the main-process video manager to the renderer (channel 'video:event'). */
 export type VideoEvent =
   | { kind: 'start'; id: string; session: number; codec: string | null; init: Uint8Array }
@@ -20,6 +23,9 @@ export interface CameraConfig {
   videoUrl: string;
   kind?: CameraKind;
 }
+
+/** An outgoing OSC argument. Whole numbers go out as integers; { type: 'f' } keeps a value that merely happens to be whole a float. */
+export type OscSendArg = number | string | boolean | { type: 'f'; value: number };
 
 export const isMonitor = (c: Pick<CameraConfig, 'kind'> | null | undefined): boolean => c?.kind === 'monitor';
 

@@ -66,6 +66,7 @@ export class VideoStream extends EventEmitter {
     p.stdout.removeAllListeners();
     p.stderr.removeAllListeners();
     p.removeAllListeners();
+    p.on('error', () => undefined); // a process that never started reports it after this; unheard, that would be thrown
     p.kill();
   }
 

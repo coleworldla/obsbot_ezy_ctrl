@@ -6,6 +6,7 @@ import { dialog, shell, type BrowserWindow, type MessageBoxOptions } from 'elect
 import fs from 'node:fs';
 import path from 'node:path';
 import { SHOW_EXTENSION, showNameFromPath, withShowExtension, type ShowOperator } from '../shared/show';
+import { localDate } from '../shared/dates';
 import type { ShowStatus } from '../shared/types';
 import { errMsg, logger } from './log';
 import type { ShowService } from './show';
@@ -67,7 +68,7 @@ export function createShowActions(d: ShowActionsDeps): ShowActions {
   const pickSavePath = async (): Promise<string | null> => {
     const current = d.shows.status().path;
     fs.mkdirSync(d.showsDir, { recursive: true });
-    const defaultPath = current ?? path.join(d.showsDir, `Show ${new Date().toISOString().slice(0, 10)}.${SHOW_EXTENSION}`);
+    const defaultPath = current ?? path.join(d.showsDir, `Show ${localDate()}.${SHOW_EXTENSION}`);
     if (d.noPrompt) return defaultPath;
     const opts = { title: 'Save show', defaultPath, filters: FILTERS, properties: ['createDirectory', 'showOverwriteConfirmation'] as ('createDirectory' | 'showOverwriteConfirmation')[] };
     const w = win();

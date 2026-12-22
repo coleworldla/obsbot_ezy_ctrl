@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CameraConfig, Preset, RecallSpeed } from '../../../shared/types';
+import { isTypingIn } from '../control/held-keys';
 import { ask, confirmAsk } from './Ask';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 
@@ -21,11 +22,6 @@ interface Props {
 }
 
 const deg = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}`;
-
-const isTyping = (t: EventTarget | null) => {
-  const el = t as HTMLElement | null;
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
-};
 
 export function Presets({ camera, online, monitor = false, presets, activeId, recallSpeed, onRecallSpeed, onSave, onRecall, onChanged, onSnapshot, onNames }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -149,7 +145,7 @@ export function Presets({ camera, online, monitor = false, presets, activeId, re
   useEffect(() => {
     if (!selecting) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('.backdrop')) return;
+      if (isTypingIn(e.target, e.key) || (e.target as HTMLElement | null)?.closest?.('.backdrop')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();

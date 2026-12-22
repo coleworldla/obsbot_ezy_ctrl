@@ -11,7 +11,7 @@ import { packRgba } from '../../../shared/scopes/layout';
 import type { CameraConfig } from '../../../shared/types';
 import { onNdiFrame } from '../video/ndi';
 import { getPlayer } from '../video/player';
-import { openWebcam } from '../video/webcam';
+import { watchWebcam } from '../video/webcam';
 import type { FrameLike } from './gl';
 
 /** What the scopes runtime needs: to hear about new frames of a camera, and to get its latest one. */
@@ -117,25 +117,23 @@ export class CameraFrames implements FrameSource {
         const el = document.createElement('video');
         el.muted = true;
         el.playsInline = true;
-        let stopped = false;
-        let stream: MediaStream | null = null;
         let stopVideo = (): void => undefined;
-        openWebcam(cam.videoUrl)
-          .then((s) => {
-            if (stopped) {
-              s.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            stream = s;
+        const stop = watchWebcam(cam.videoUrl, {
+          picture: (s) => {
             el.srcObject = s;
             void el.play().catch(() => undefined);
             stopVideo = watchVideo(el, push);
-          })
-          .catch((e: unknown) => void window.ezy?.log.report('warn', `scopes: webcam source for ${cam.name}: ${e instanceof Error ? e.message : String(e)}`));
+          },
+          lost: (e, first) => {
+            stopVideo();
+            el.srcObject = null;
+            w.frame = null;
+            if (first) void window.ezy?.log.report('warn', `scopes: webcam source for ${cam.name}: ${e instanceof Error ? e.message : String(e)}`);
+          },
+        });
         return () => {
-          stopped = true;
+          stop();
           stopVideo();
-          stream?.getTracks().forEach((t) => t.stop());
           el.srcObject = null;
         };
       }

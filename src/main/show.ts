@@ -6,8 +6,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildShow, parseShow, showFingerprint, showNameFromPath, UNTITLED_SHOW, type ShowContent, type ShowFile, type ShowOperator } from '../shared/show';
+import { localStamp } from '../shared/dates';
 import type { ShowStatus } from '../shared/types';
 import type { CameraStore } from './store/cameras';
+import { writeFileAtomic } from './store/json-file';
 import type { MappingStore } from './store/mappings';
 import type { PresetStore } from './store/presets';
 import type { SettingsStore } from './store/settings';
@@ -33,14 +35,6 @@ const samePath = (a: string, b: string) => {
   return process.platform === 'win32' || process.platform === 'darwin' ? x.toLowerCase() === y.toLowerCase() : x === y;
 };
 
-/** Write through a temporary file so a crash never leaves half a show. */
-function writeAtomic(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
-}
-
 const fileSafe = (s: string) => s.replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_').slice(0, 60).trim() || 'show';
 
 export class ShowService {
@@ -61,7 +55,7 @@ export class ShowService {
   /** Write the current setup to `file` and make it the current show. */
   save(file: string, operator?: ShowOperator): ShowStatus {
     const content = this.content();
-    writeAtomic(file, JSON.stringify(buildShow(showNameFromPath(file), this.d.appVersion, content, operator), null, 2));
+    writeFileAtomic(file, JSON.stringify(buildShow(showNameFromPath(file), this.d.appVersion, content, operator), null, 2));
     this.remember(file, showFingerprint(content));
     return this.status();
   }
@@ -91,11 +85,8 @@ export class ShowService {
     if (!content.cameras.length && !content.presets.length) return null;
     const current = this.d.settings.get().show?.path;
     const name = current ? showNameFromPath(current) : UNTITLED_SHOW;
-    const d = new Date();
-    const two = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}`;
-    const file = path.join(this.d.backupsDir, `${stamp} ${fileSafe(name)} (${fileSafe(label)}).ezy`);
-    writeAtomic(file, JSON.stringify(buildShow(name, this.d.appVersion, content), null, 2));
+    const file = path.join(this.d.backupsDir, `${localStamp()} ${fileSafe(name)} (${fileSafe(label)}).ezy`);
+    writeFileAtomic(file, JSON.stringify(buildShow(name, this.d.appVersion, content), null, 2));
     this.prune();
     return file;
   }

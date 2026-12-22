@@ -11,6 +11,7 @@
  * - colour difference Cb = (B − Y) / 1.8556, Cr = (R − Y) / 1.5748, each −0.5 … +0.5;
  * - the vectorscope draws Cb to the right and Cr up, so red sits near 103°, the skin-tone line at 123°.
  */
+import { parseNdiAddress } from '../ndi';
 import type { CameraConfig } from '../types';
 
 export type ScopeKind = 'waveform' | 'parade' | 'vectorscope' | 'histogram';
@@ -176,7 +177,7 @@ export function sourceQuality(cam: Pick<CameraConfig, 'videoSource' | 'videoUrl'
   if (!cam) return { kind: 'none', scopable: false, exact: false, label: 'No camera', note: null };
   switch (cam.videoSource) {
     case 'ndi':
-      return /[?&]bandwidth=high/.test(cam.videoUrl)
+      return parseNdiAddress(cam.videoUrl).high
         ? { kind: 'ndi', scopable: true, exact: true, label: 'NDI', note: null }
         : { kind: 'ndi-proxy', scopable: true, exact: false, label: 'NDI proxy', note: `NDI low-bandwidth proxy (≈640 px, more compressed): ${APPROX_TAIL}.` };
     case 'rtsp':

@@ -38,15 +38,26 @@ export function Stage({ camera, status, speed, onSpeed, onRemove, onEdit, active
   const draggingZoom = useRef(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
+  // Another camera on stage: its own zoom, not the last one's.
+  useEffect(() => setZoomSlider(status?.position?.zoomRatio ?? 1), [id]);
   // Follow the camera's real zoom while the user is not dragging the slider.
   useEffect(() => {
     if (!draggingZoom.current && status?.position) setZoomSlider(status.position.zoomRatio);
   }, [status?.position]);
 
   const fire = (p: Promise<unknown>) => p.catch(() => undefined);
+  /** The camera a held W / T button is zooming: letting go stops that one, whichever is on stage by then. */
+  const zooming = useRef<string | null>(null);
   const zoom = (dir: ZoomDir) => {
-    if (dir !== 'stop') onManual();
-    return fire(window.ezy.zoom.drive(id, dir, viscaZoomSpeed(speed.zoom)));
+    if (dir === 'stop') return stopZoom();
+    zooming.current = id;
+    onManual();
+    fire(window.ezy.zoom.drive(id, dir, viscaZoomSpeed(speed.zoom)));
+  };
+  const stopZoom = () => {
+    const on = zooming.current;
+    zooming.current = null;
+    if (on !== null) fire(window.ezy.zoom.drive(on, 'stop', 1));
   };
 
   const onZoomInput = (v: number) => {
@@ -72,6 +83,8 @@ export function Stage({ camera, status, speed, onSpeed, onRemove, onEdit, active
 
   const p = status?.position;
   const online = status?.connected ?? false;
+  // The button's own release does not come when the camera changes or the button is disabled under the pointer.
+  useEffect(() => stopZoom, [id, online]);
   const { tracking, recording, portrait } = camState;
   const live = status?.state;
   /** The Web UI source shows the camera's own page, which draws its own box. */

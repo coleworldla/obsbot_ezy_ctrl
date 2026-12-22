@@ -1,7 +1,7 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { oscSlug } from '../../shared/mapping';
 import { presetFocusFrom, type Preset, type PresetExport, type PresetInput, type PresetPatch } from '../../shared/types';
+import { readJsonFile, writeFileAtomic } from './json-file';
 
 interface FileShape {
   version: 1;
@@ -13,7 +13,7 @@ export class PresetStore {
   private presets: Preset[];
 
   constructor(private readonly file: string) {
-    this.presets = this.read();
+    this.presets = readJsonFile<FileShape>(file, (d) => Array.isArray(d.presets))?.presets ?? [];
   }
 
   list(cameraId?: string): Preset[] {
@@ -25,12 +25,26 @@ export class PresetStore {
     return this.presets.find((p) => p.id === id);
   }
 
+  /** "Preset 4" for a preset saved without a name: the first number whose name (and OSC address) is still free. */
+  nextName(cameraId: string): string {
+    const mine = this.presets.filter((p) => p.cameraId === cameraId);
+    const taken = new Set(mine.map((p) => oscSlug(p.name)));
+    let n = mine.length + 1;
+    while (taken.has(`preset_${n}`)) n += 1;
+    return `Preset ${n}`;
+  }
+
   add(input: PresetInput): Preset {
+    const preset = this.append(input);
+    this.write();
+    return preset;
+  }
+
+  private append(input: PresetInput): Preset {
     const now = Date.now();
     const order = this.presets.filter((p) => p.cameraId === input.cameraId).reduce((m, p) => Math.max(m, p.order), -1) + 1;
     const preset: Preset = { ...input, id: randomUUID(), order, createdAt: now, updatedAt: now };
     this.presets.push(preset);
-    this.write();
     return preset;
   }
 
@@ -90,9 +104,9 @@ export class PresetStore {
     if (!Array.isArray(list)) throw new Error('not a preset export');
     let n = 0;
     for (const raw of list) {
-      const p = raw as Partial<Preset>;
-      if (typeof p.panDeg !== 'number' || typeof p.tiltDeg !== 'number' || typeof p.zoomRatio !== 'number') continue;
-      this.add({
+      const p = raw as Partial<Preset> | null;
+      if (!p || typeof p.panDeg !== 'number' || typeof p.tiltDeg !== 'number' || typeof p.zoomRatio !== 'number') continue;
+      this.append({
         cameraId,
         name: typeof p.name === 'string' && p.name.trim() ? p.name : `Preset ${n + 1}`,
         panDeg: p.panDeg,
@@ -103,23 +117,12 @@ export class PresetStore {
       });
       n += 1;
     }
+    if (n) this.write();
     return n;
   }
 
-  private read(): Preset[] {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<FileShape>;
-      return Array.isArray(parsed.presets) ? parsed.presets : [];
-    } catch {
-      return [];
-    }
-  }
-
   private write(): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const data: FileShape = { version: 1, presets: this.presets };
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data));
-    fs.renameSync(tmp, this.file);
+    writeFileAtomic(this.file, JSON.stringify(data));
   }
 }

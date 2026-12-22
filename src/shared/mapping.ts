@@ -251,6 +251,12 @@ function midiMatches(t: MidiTrigger, ev: MidiInput): number | null {
   return t.number === ev.number ? 0 : null;
 }
 
+/** An OSC argument as a number: true / false count as 1 / 0, and NaN or infinity (some apps send them) as no number at all. */
+function oscNumber(x: unknown): number | undefined {
+  const n = typeof x === 'boolean' ? Number(x) : typeof x === 'string' && x.trim() !== '' ? Number(x) : x;
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+}
+
 /** Turn an input event into action invocations using the user's mapping table. */
 export function matchMappings(mappings: Mapping[], input: Input): Invocation[] {
   const out: Invocation[] = [];
@@ -277,7 +283,7 @@ export function matchMappings(mappings: Mapping[], input: Input): Invocation[] {
         out.push({ ...base, phase: input.value >= 64 ? 'press' : 'release' });
       }
     } else {
-      const v = typeof input.args[0] === 'number' ? input.args[0] : typeof input.args[0] === 'boolean' ? (input.args[0] ? 1 : 0) : undefined;
+      const v = typeof input.args[0] === 'string' ? undefined : oscNumber(input.args[0]);
       if (action.kind === 'continuous') {
         if (v !== undefined) out.push({ ...base, phase: 'value', value: v, unit: 'natural' });
       } else {
@@ -300,6 +306,9 @@ export function oscSlug(name: string): string {
 /** A slug that could be mistaken for a rack number or a reserved word cannot address a camera. */
 export const oscSlugUsable = (slug: string): boolean => slug !== '' && !/^\d+$/.test(slug) && slug !== 'sel' && slug !== 'selected' && slug !== 'select';
 
+/** A preset slug that can stand in an address: not a rail number, and not one of the words that mean something else there. */
+const presetSlugUsable = (slug: string): boolean => slug !== '' && !/^\d+$/.test(slug) && slug !== 'save' && slug !== 'active';
+
 /**
  * Built-in OSC scheme, always active:
  *   /cam/select <i>   /cam/next   /cam/prev   /cam/<i>/preset/<n>   /cam/<i>/preset/save
@@ -308,18 +317,20 @@ export const oscSlugUsable = (slug: string): boolean => slug !== '' && !/^\d+$/.
  *   /cam/<i>/zoom/tele [0|1]              /cam/<i>/zoom/wide [0|1]     /cam/<i>/zoom/speed <1..8>
  *   /cam/<i>/zoom/speed/up                /cam/<i>/zoom/speed/down     /cam/<i>/track [0|1]
  *   /cam/<i>/record [0|1]                 /cam/<i>/rotate [0|1]        /cam/<i>/focus/push
+ *   /cam/<i>/exposure/auto [0|1]          /cam/<i>/shutter <x of 1/x>  /cam/<i>/shutter/faster | slower
+ *   /cam/<i>/iso <ISO>                    /cam/<i>/iso/up | down       /cam/<i>/tally <0|1|2>
  *   /app/log                              /app/mapping                 /app/panel      /app/trackbox
  *   /app/scopes                           /app/show/save               /app/show/open
  * <i> is the camera's name slug (/cam/stage_left/…), its 1-based rack number, or "sel" for the selected camera.
  * Presets likewise: /cam/<i>/preset/<n> by rail position or /cam/<i>/preset/<name-slug>.
  */
 export function parseBuiltinOsc(input: OscInput): Invocation | null {
-  const num = (x: unknown): number | undefined => (typeof x === 'number' ? x : typeof x === 'boolean' ? (x ? 1 : 0) : typeof x === 'string' && x.trim() !== '' && !Number.isNaN(Number(x)) ? Number(x) : undefined);
+  const num = oscNumber;
   const v = num(input.args[0]);
   const parts = input.address.split('/').filter(Boolean);
   if (parts[0] === 'app' && parts.length === 2) {
     const id = parts[1] === 'log' ? 'log.toggle' : parts[1] === 'mapping' ? 'mapping.toggle' : parts[1] === 'panel' ? 'panel.toggle' : parts[1] === 'trackbox' ? 'trackbox.toggle' : parts[1] === 'scopes' ? 'scopes.toggle' : null;
-    return id ? { actionId: id, phase: 'press' } : null;
+    return id && v !== 0 ? { actionId: id, phase: 'press' } : null; // 0 = the button was let go
   }
   if (parts[0] === 'app' && parts[1] === 'show' && parts.length === 3 && (parts[2] === 'save' || parts[2] === 'open')) {
     return v === 0 ? null : { actionId: `show.${parts[2]}`, phase: 'press' };
@@ -335,7 +346,9 @@ export function parseBuiltinOsc(input: OscInput): Invocation | null {
   if (parts[0] !== 'cam') return null;
   if ((parts[1] === 'next' || parts[1] === 'prev') && parts.length === 2) return v === 0 ? null : { actionId: `cam.${parts[1]}`, phase: 'press' };
   if (parts[1] === 'select') {
-    const raw = input.args[0] ?? parts[2];
+    // /cam/select <i>, or a button on /cam/select/<i> that sends 1 when pressed and 0 when let go.
+    if (parts[2] !== undefined && v === 0) return null;
+    const raw = parts[2] ?? input.args[0];
     const idx = num(raw);
     if (Number.isInteger(idx) && (idx as number) >= 1) return { actionId: 'cam.select', phase: 'press', arg: idx as number };
     const slug = typeof raw === 'string' ? oscSlug(raw) : '';
@@ -477,6 +490,13 @@ const CAM_ROWS: { rest: string; args: string; desc: string }[] = [
   { rest: 'record', args: '1 | 0', desc: 'Recording on the camera on / off' },
   { rest: 'rotate', args: '1 | 0', desc: 'Portrait (1) / landscape (0) orientation' },
   { rest: 'focus/push', args: '', desc: 'One-push autofocus' },
+  { rest: 'exposure/auto', args: '1 | 0', desc: 'Auto exposure on / off (no argument flips it)' },
+  { rest: 'shutter', args: '<x>', desc: 'Shutter 1/x: send 250 for 1/250 (nearest step the camera has)' },
+  { rest: 'shutter/faster', args: '', desc: 'Shutter one stop faster' },
+  { rest: 'shutter/slower', args: '', desc: 'Shutter one stop slower' },
+  { rest: 'iso', args: '<ISO>', desc: 'ISO: send 800 for ISO 800 (steps of 100)' },
+  { rest: 'iso/up', args: '', desc: 'ISO one stop up' },
+  { rest: 'iso/down', args: '', desc: 'ISO one stop down' },
   { rest: 'tally', args: '0 | 1 | 2', desc: 'Tally: 0 off, 1 program (red), 2 preview (green)' },
   { rest: 'tally/pgm', args: '', desc: 'Tally program' },
   { rest: 'tally/pvw', args: '', desc: 'Tally preview' },
@@ -485,7 +505,7 @@ const CAM_ROWS: { rest: string; args: string; desc: string }[] = [
 
 const FEEDBACK_ROWS: { rest: string; args: string; desc: string }[] = [
   { rest: 'online', args: '0 | 1', desc: 'VISCA control reachable (sent on change)' },
-  { rest: 'preset/active', args: '<n>', desc: 'Preset the camera sits on, 0 when it has moved off (sent on change)' },
+  { rest: 'preset/active', args: '<n> <name>', desc: 'Preset the camera sits on (number and name), 0 when it has moved off (sent on change)' },
   { rest: 'tally', args: '0 | 1 | 2', desc: 'Tally state (sent on change)' },
   { rest: 'position', args: '<pan> <tilt> <zoom>', desc: 'Pan °, tilt °, zoom ratio at 4 Hz' },
 ];
@@ -540,7 +560,7 @@ export function oscMapRows(cameras: { id: string; name: string; kind?: string }[
       const seen = new Set<string>();
       mine.forEach((p, i) => {
         const slug = oscSlug(p.name);
-        if (byName && slug && !/^\d+$/.test(slug)) {
+        if (byName && presetSlugUsable(slug)) {
           const dup = seen.has(slug);
           seen.add(slug);
           push(sec.title, `${base}/preset/${slug}`, '', `Recall preset ${i + 1} · "${p.name}"${dup ? ' (same name as an earlier preset: the earlier one answers; rename to fix)' : ''}`);
@@ -552,7 +572,7 @@ export function oscMapRows(cameras: { id: string; name: string; kind?: string }[
     for (const r of CAM_ROWS) push(sec.title, `${base}/${r.rest}`, r.args, r.desc);
     for (const r of FEEDBACK_ROWS) push(sec.title, `${base}/${r.rest}`, r.args, `Feedback: ${r.desc}`, 'feedback');
   }
-  push('Feedback (global)', '/cam/select', '<n>', 'Feedback: camera n went on stage', 'feedback');
+  push('Feedback (global)', '/cam/select', '<n> <name>', 'Feedback: camera n went on stage', 'feedback');
   return out;
 }
 
@@ -620,7 +640,7 @@ export function namesList(cameras: { id: string; name: string; kind?: string }[]
       .filter((p) => p.cameraId === c.id)
       .forEach((p, j) => {
         const slug = oscSlug(p.name);
-        const usable = naming === 'name' && slug && !/^\d+$/.test(slug);
+        const usable = naming === 'name' && presetSlugUsable(slug);
         out.push({ kind: 'preset', index: j + 1, name: p.name, slug, address: `/cam/${key}/preset/${usable ? slug : j + 1}`, camera: c.name });
       });
   });

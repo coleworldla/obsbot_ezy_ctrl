@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Settings } from '../../shared/types';
+import { readJsonFile, writeFileAtomic } from './json-file';
 
 export const DEFAULT_SETTINGS: Settings = {
   osc: { enabled: true, listenPort: 9000, feedbackEnabled: false, feedbackHost: '', feedbackPort: 9001, naming: 'name' },
@@ -23,19 +22,14 @@ export class SettingsStore {
   }
 
   set(patch: Partial<Settings>): Settings {
-    this.settings = merge(this.settings, patch);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify(this.settings, null, 2));
+    const next = merge(this.settings, patch);
+    writeFileAtomic(this.file, JSON.stringify(next, null, 2));
+    this.settings = next;
     return this.get();
   }
 
   private read(): Settings {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<Settings>;
-      return merge(structuredClone(DEFAULT_SETTINGS), parsed);
-    } catch {
-      return structuredClone(DEFAULT_SETTINGS);
-    }
+    return merge(structuredClone(DEFAULT_SETTINGS), readJsonFile<Settings>(this.file, (d) => !Array.isArray(d)) ?? {});
   }
 }
 

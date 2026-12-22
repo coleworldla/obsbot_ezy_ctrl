@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HeldKeys, isTypingIn } from './control/held-keys';
 import { keyInputFrom, matchMappings, parseBuiltinOsc, ZOOM_SPEED_MAX, type Input, type Invocation, type Mapping } from '../../shared/mapping';
-import type { AppInfo, CameraConfig, CameraStatus, LogEntry, OscStatus, Preset, RecallSpeed, Settings, ShowStatus, Tally, UpdateStatus } from '../../shared/types';
-import { isMonitor } from '../../shared/types';
+import type { OscSendArg, AppInfo, CameraConfig, CameraStatus, LogEntry, OscStatus, Preset, RecallSpeed, Settings, ShowStatus, Tally, UpdateStatus } from '../../shared/types';
+import { isMonitor, isStreamed } from '../../shared/types';
 import type { ShowOperator } from '../../shared/show';
 import { sourceQuality } from '../../shared/scopes/math';
 import { resolveSlots } from '../../shared/scopes/settings';
@@ -100,11 +101,6 @@ function scopesCheck(): string {
   return parts.join(' | ');
 }
 
-function isTyping(e: KeyboardEvent): boolean {
-  const t = e.target as HTMLElement | null;
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-}
-
 function loadFold(): { rack: boolean; presets: boolean } {
   try {
     const v = JSON.parse(localStorage.getItem(FOLD_KEY) ?? '');
@@ -147,7 +143,7 @@ export default function App() {
   const [showAdd, setShowAdd] = useState(false);
   const [editCamera, setEditCamera] = useState<CameraConfig | null>(null);
   const [showLog, setShowLog] = useState(false);
-  /** How many log entries existed when the Log panel was last open; the badge counts problems after that. */
+  /** The newest log entry when the Log panel was last open; the badge counts problems after that. */
   const [logSeen, setLogSeen] = useState(0);
   const [showMapping, setShowMapping] = useState(false);
   const [showOscMap, setShowOscMap] = useState(false);
@@ -269,8 +265,9 @@ export default function App() {
 
   // While the Log is open everything counts as seen; the header badge only shows what arrived since.
   useEffect(() => {
-    if (showLog) setLogSeen(logs.length);
-  }, [showLog, logs.length]);
+    const newest = logs[logs.length - 1]?.id;
+    if (showLog && newest !== undefined) setLogSeen(newest);
+  }, [showLog, logs]);
 
   // Connect control and start video for every configured camera once.
   useEffect(() => {
@@ -283,9 +280,9 @@ export default function App() {
     }
   }, [cameras]);
 
-  // A camera whose source was switched to NDI after start needs its receiver started too.
+  // A camera switched away from RTSP / SRT / Demo leaves its player behind, whose last frame would end up on new presets.
   useEffect(() => {
-    for (const c of cameras) if (c.videoSource === 'ndi') window.ezy.ndi.subscribe(c.id).catch(() => undefined);
+    for (const c of cameras) if (!isStreamed(c.videoSource)) dropPlayer(c.id);
   }, [cameras]);
 
   // ---- colour scopes: camera A is the one on stage, B the one it is compared with ----
@@ -334,9 +331,8 @@ export default function App() {
     async (cameraId: string): Promise<Preset | null> => {
       if (isMonitor(cameras.find((c) => c.id === cameraId))) return null;
       const thumbnail = snapshotFor(cameraId, 240) ?? undefined;
-      const n = presets.filter((p) => p.cameraId === cameraId).length + 1;
       try {
-        const p = await window.ezy.presets.save(cameraId, `Preset ${n}`, thumbnail);
+        const p = await window.ezy.presets.save(cameraId, thumbnail);
         await loadPresets();
         setActive((a) => ({ ...a, [cameraId]: p.id }));
         recalledAt.current[cameraId] = Date.now();
@@ -345,7 +341,7 @@ export default function App() {
         return null;
       }
     },
-    [presets, loadPresets, cameras],
+    [loadPresets, cameras],
   );
 
   const savePreset = useCallback(() => (selected ? savePresetFor(selected.id) : Promise.resolve(null)), [selected, savePresetFor]);
@@ -487,10 +483,16 @@ export default function App() {
     });
   }, [addMonitor, runInput]);
 
+  // A controller that is unplugged or switched off cannot send the release of what it was moving.
+  useEffect(() => midi.onLost(() => executor.stopAll()), [executor]);
+
   // ---- keyboard ----
+  const heldKeys = useRef(new HeldKeys());
   useEffect(() => {
+    const letGo = () => heldKeys.current.releaseAll().forEach((input) => runInput(input));
     const down = (e: KeyboardEvent) => {
-      if (isTyping(e) || e.repeat || e.metaKey) return;
+      if (e.key === 'Meta') letGo(); // macOS sends no key-up for keys let go while Cmd is down
+      if (isTypingIn(e.target, e.key) || e.repeat || e.metaKey) return;
       const input = keyInputFrom(e, 'press');
       if (!input) return;
       const l = learnRef.current;
@@ -511,27 +513,30 @@ export default function App() {
         e.preventDefault();
         return;
       }
+      heldKeys.current.press(e, input);
       if (runInput(input, [], keyLabel(input)) > 0) e.preventDefault();
     };
+    // A key ends what its own press started, wherever the focus is by then: a held jog must always stop.
     const up = (e: KeyboardEvent) => {
-      if (isTyping(e)) return;
-      const input = keyInputFrom(e, 'release');
+      const input = heldKeys.current.release(e);
       if (input) runInput(input);
     };
     window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
+    window.addEventListener('keyup', up, true);
+    window.addEventListener('blur', letGo);
     return () => {
       window.removeEventListener('keydown', down);
-      window.removeEventListener('keyup', up);
+      window.removeEventListener('keyup', up, true);
+      window.removeEventListener('blur', letGo);
     };
   }, [runInput, saveMappings]);
 
   // ---- OSC feedback ----
   const feedbackOn = !!settings?.osc.feedbackEnabled && !!settings.osc.feedbackHost;
   const sendFeedback = useCallback(
-    (address: string, args: (number | string | boolean)[]) => {
+    (address: string, args: OscSendArg[]) => {
       if (!feedbackOn) return;
-      addMonitor('out', `${address} ${args.join(' ')}`);
+      addMonitor('out', `${address} ${args.map((a) => (typeof a === 'object' ? a.value : a)).join(' ')}`);
       void window.ezy.osc.send(address, args);
     },
     [feedbackOn, addMonitor],
@@ -553,7 +558,15 @@ export default function App() {
     }
   }, [active, cameras, presets, sendFeedback, camKey]);
   const lastTally = useRef<Record<string, Tally>>({});
+  const lastOnline = useRef<Record<string, boolean>>({});
+  // A receiver that is new (feedback switched on, another address, other names) has been told nothing yet.
+  const receiver = feedbackOn ? `${settings?.osc.feedbackHost}:${settings?.osc.feedbackPort} ${naming}` : '';
   useEffect(() => {
+    lastTally.current = {};
+    lastOnline.current = {};
+  }, [receiver]);
+  useEffect(() => {
+    if (!receiver) return;
     cameras.forEach((c, idx) => {
       const t = tally[c.id] ?? 0;
       if ((lastTally.current[c.id] ?? 0) !== t) {
@@ -561,11 +574,10 @@ export default function App() {
         sendFeedback(`/cam/${camKey(c, idx)}/tally`, [t]);
       }
     });
-  }, [tally, cameras, sendFeedback, camKey]);
-  const lastOnline = useRef<Record<string, boolean>>({});
+  }, [tally, cameras, sendFeedback, camKey, receiver]);
   const lastPos = useRef<Record<string, number>>({});
   useEffect(() => {
-    if (!feedbackOn) return;
+    if (!receiver) return;
     cameras.forEach((c, idx) => {
       const s = status[c.id];
       if (!s) return;
@@ -575,10 +587,10 @@ export default function App() {
       }
       if (s.position && Date.now() - (lastPos.current[c.id] ?? 0) >= 250) {
         lastPos.current[c.id] = Date.now();
-        sendFeedback(`/cam/${camKey(c, idx)}/position`, [s.position.panDeg, s.position.tiltDeg, s.position.zoomRatio]);
+        sendFeedback(`/cam/${camKey(c, idx)}/position`, [s.position.panDeg, s.position.tiltDeg, s.position.zoomRatio].map((value) => ({ type: 'f' as const, value })));
       }
     });
-  }, [status, cameras, feedbackOn, sendFeedback, camKey]);
+  }, [status, cameras, receiver, sendFeedback, camKey]);
 
   // ---- scripted interactions for screenshot-based checks (EZY_AUTOTEST=presets,log,mapping) ----
   useEffect(() => {
@@ -770,7 +782,7 @@ export default function App() {
   const ptzCameras = cameras.filter((c) => !isMonitor(c));
   const monitorCount = cameras.length - ptzCameras.length;
   const connectedCount = ptzCameras.filter((c) => status[c.id]?.connected).length;
-  const unseen = logs.slice(Math.min(logSeen, logs.length));
+  const unseen = logs.filter((e) => e.id > logSeen);
   const errorCount = unseen.filter((e) => e.level === 'error').length;
   const warnCount = unseen.filter((e) => e.level === 'warn').length;
   const cameraNames = Object.fromEntries(cameras.map((c) => [c.id, c.name]));
@@ -935,7 +947,7 @@ export default function App() {
 
       {showOscMap && settings && <OscMapPanel cameras={cameras} presets={presets} settings={settings} oscStatus={oscStatus} onSettings={(patch) => void updateSettings(patch)} onClose={() => setShowOscMap(false)} />}
 
-      {showPanel && !scopesOpen && selected && !isMonitor(selected) && <CameraPanel camera={selected} status={status[selected.id]} onClose={() => setShowPanel(false)} />}
+      {showPanel && !scopesOpen && selected && !isMonitor(selected) && <CameraPanel key={selected.id} camera={selected} status={status[selected.id]} onClose={() => setShowPanel(false)} />}
 
       {showLog && (
         <LogPanel

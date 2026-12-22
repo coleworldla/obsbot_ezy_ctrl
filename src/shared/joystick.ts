@@ -19,6 +19,8 @@ export interface Drive {
   tilt: number;
 }
 
+const STOPPED: Drive = { dir: 'stop', pan: 1, tilt: 1 };
+
 const DIRS: Record<string, JogDir> = {
   '0,0': 'stop',
   '0,1': 'up',
@@ -62,6 +64,60 @@ export function stickFromOffset(dx: number, dy: number, radius: number): StickPo
 export function driveToStick(dir: JogDir, pan: number, tilt: number, max: { pan: number; tilt: number }): StickPos {
   const [sx, sy] = SIGNS[dir];
   return onCircle(sx * Math.min(1, pan / max.pan), sy * Math.min(1, tilt / max.tilt));
+}
+
+/**
+ * One drag of the on-screen joystick. It belongs to the camera it started on: letting go stops that one, also when
+ * another camera has come on stage meanwhile. Moves go out at most every `everyMs`; a stop goes at once.
+ */
+export class StickDrag {
+  private id: string | null = null;
+  private last: Drive = STOPPED;
+  private at = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly send: (id: string, d: Drive) => void,
+    private readonly everyMs = 60,
+  ) {}
+
+  get active(): boolean {
+    return this.id !== null;
+  }
+
+  start(id: string): void {
+    this.end();
+    this.id = id;
+  }
+
+  move(d: Drive): void {
+    const id = this.id;
+    if (id === null) return;
+    this.cancel();
+    const l = this.last;
+    if (l.dir === d.dir && l.pan === d.pan && l.tilt === d.tilt) return;
+    const go = () => {
+      this.timer = null;
+      this.last = d;
+      this.at = Date.now();
+      this.send(id, d);
+    };
+    const wait = this.everyMs - (Date.now() - this.at);
+    if (d.dir === 'stop' || wait <= 0) go();
+    else this.timer = setTimeout(go, wait);
+  }
+
+  /** Let go, or the camera left the stage. */
+  end(): void {
+    this.move(STOPPED);
+    this.cancel();
+    this.id = null;
+  }
+
+  private cancel(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
 }
 
 type Send = (id: string, dir: JogDir, pan: number, tilt: number) => Promise<void>;
